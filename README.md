@@ -91,3 +91,34 @@ docker run --rm \
 go build ./... && go vet ./...
 go run "./cmd/$TOOL" analyze --trivy trivy.json .
 ```
+
+## Projects to test with
+
+```
+gohugoio/hugo v0.123.0
+go-gitea/gitea v1.21.5
+rclone/rclone v1.66.0
+restic/restic v0.16.4
+syncthing/syncthing v1.27.4
+caddyserver/caddy v2.7.6
+prometheus/prometheus v2.50.0
+influxdata/telegraf v1.30.0
+tailscale/tailscale v1.62.0
+SagerNet/sing-box v1.8.10
+seaweedfs/seaweedfs 3.63
+minio/minio RELEASE.2024-02-04T22-36-13Z
+helm/helm v3.14.2
+ethereum/go-ethereum v1.13.14
+hashicorp/nomad v1.7.5
+cloudflare/cloudflared 2024.2.1
+fatedier/frp v0.55.0
+derailed/k9s v0.32.0
+jesseduffield/lazygit v0.41.0
+traefik/traefik v2.11.0
+AdguardTeam/AdGuardHome v0.107.45
+junegunn/fzf 0.47.0
+cli/cli v2.44.0
+XTLS/Xray-core v1.8.8
+schollz/croc v9.6.10
+hashicorp/vault v1.15.5
+```
