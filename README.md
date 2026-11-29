@@ -88,7 +88,13 @@ docker run --rm \
 ## Build
 
 ```
-go build ./... && go vet ./...
+go build -o bin/ ./cmd/...
+```
+
+## Run tool
+
+```
+go build ./... 
 go run "./cmd/$TOOL" analyze --trivy trivy.json .
 ```
 
