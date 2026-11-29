@@ -83,3 +83,11 @@ docker run --rm \
 -e GRYPE_DB_VALIDATE_AGE=false \
 -e GRYPE_CHECK_FOR_APP_UPDATE=false
 ```
+
+
+## Build
+
+```
+go build ./... && go vet ./...
+go run "./cmd/$TOOL" analyze --trivy trivy.json .
+```
