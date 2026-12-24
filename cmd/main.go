@@ -23,11 +23,28 @@ func main() {
 
 	mods, err := input.LoadModules(context.Background(), fs.Arg(0))
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "error:", err)
-		os.Exit(1)
+		fatal(err)
 	}
 	fmt.Println("module:", fs.Arg(0), "trivy:", *trivy, "vulndb:", *vulndb)
 	fmt.Println("resolved modules:", len(mods))
+
+	if *trivy != "" {
+		findings, err := input.LoadFindings(input.Trivy{}, *trivy)
+		if err != nil {
+			fatal(err)
+		}
+		mismatches := input.CrossCheck(mods, findings)
+		fmt.Printf("findings: %d, not matching the module graph: %d\n", len(findings), len(mismatches))
+		for _, m := range mismatches {
+			f := m.Finding
+			fmt.Fprintf(os.Stderr, "warning: %s: %s in %s@%s: %s\n", f.Scanner, f.ReportedID, f.Module, f.Version, m.Reason)
+		}
+	}
+}
+
+func fatal(err error) {
+	fmt.Fprintln(os.Stderr, "error:", err)
+	os.Exit(1)
 }
 
 func usage() {
