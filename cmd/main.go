@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/RauhoferE/polygo/internal/input"
+	"github.com/RauhoferE/polygo/internal/model"
 	"github.com/RauhoferE/polygo/internal/vulndb"
 )
 
@@ -52,6 +53,18 @@ func main() {
 			f := m.Finding
 			fmt.Fprintf(os.Stderr, "warning: %s: %s in %s@%s: %s\n", f.Scanner, f.ReportedID, f.Module, f.Version, m.Reason)
 		}
+
+		results, err := vulndb.MapFindings(ctx, db, findings)
+		if err != nil {
+			fatal(err)
+		}
+		noGoVuln := 0
+		for _, r := range results {
+			if r.Class == model.NoGoVuln {
+				noGoVuln++
+			}
+		}
+		fmt.Printf("issues: %d, without a Go vulnerability: %d\n", len(results), noGoVuln)
 	}
 }
 

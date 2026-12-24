@@ -55,15 +55,18 @@ const (
 	ReachableAll
 	ConfigDependent
 	NoData
-	NoGoVuln
+	NoGoVuln // the finding has no entry in the Go vulnerability database
 )
 
 // what Reach produces and Report prints
 type Result struct {
-	Finding   Finding
-	GoIDs     []string
-	Symbols   []VulnSymbol
-	Class     Class
-	Condition string // R(v) in build-constraint syntax, e.g. "linux && cgo"
-	Witness   *BuildVector
+	Finding Finding
+	// AlsoReportedAs lists the other IDs the scanner reported for the same issue,
+	// e.g. the GHSA ID if Finding has the CVE ID.
+	AlsoReportedAs []string
+	GoIDs          []string // sorted; empty if there is no Go vulnerability
+	Symbols        []VulnSymbol
+	Class          Class
+	Condition      string // R(v) in build-constraint syntax, e.g. "linux && cgo"
+	Witness        *BuildVector
 }
