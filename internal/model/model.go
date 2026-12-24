@@ -1,11 +1,25 @@
 package model
 
-// One entry of the resolved dependency graph
+// One entry of the resolved dependency graph.
+//
+// As in `go list -m`, Path and Version are the ones being required, which is
+// what import paths refer to. If a replace directive applies, Replace holds the
+// path and version that are really built; use Effective to get those.
 type Module struct {
 	Path    string
-	Version string
-	Dir     string
-	Main    bool
+	Version string  // empty for the main module
+	Dir     string  // source directory (of the replacement, if any); empty if not downloaded
+	Main    bool    // the module under analysis
+	Replace *Module // nil if not replaced; its Version is empty for a local directory
+}
+
+// Effective returns the module whose code is really built: the replacement if
+// there is one, otherwise m itself.
+func (m Module) Effective() Module {
+	if m.Replace != nil {
+		return *m.Replace
+	}
+	return m
 }
 
 // One scanner finding, normalised

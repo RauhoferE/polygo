@@ -84,21 +84,33 @@ docker run --rm \
 -e GRYPE_CHECK_FOR_APP_UPDATE=false
 ```
 
+## How To
 
-## Build
+### Build tool
 
 ```
 go build -o bin/ ./cmd/...
 ```
 
-## Run tool
+### Run tool in GO
 
 ```
-go build ./... 
-go run "./cmd/$TOOL" analyze --trivy trivy.json .
+go run ./cmd analyze .                      # polygo itself
+go run ./cmd analyze scan/projects/hugo     # Hugo checkout
+go run ./cmd analyze internal               # shows the "no go.mod found" error
 ```
 
-## Projects to test with
+### Run tests
+
+```
+go test ./...                                        # everything
+go test -v -count=1 ./internal/input                 # FR1 tests, verbose and uncached
+go test -v -run 'TestLoadModules$' ./internal/input  # only the main fixture test
+```
+
+## Additional Info
+
+### Projects to test with
 
 ```
 gohugoio/hugo v0.123.0

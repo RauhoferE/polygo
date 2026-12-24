@@ -1,0 +1,6 @@
+example.com/direct v1.2.0 h1:gPVC/IAiWNOJYFZE0yL7HnwLaPytgEqpjsrciS7tCJ0=
+example.com/direct v1.2.0/go.mod h1:xmvdOo9XPltFPEose7wNCLUGrvdmU0FgRhhqtA4lEnA=
+example.com/fork v1.0.1 h1:YKbq5GRJfWAjWEIgzlrHpvwY/Xf2ZJZO5SbSypd9Z5w=
+example.com/fork v1.0.1/go.mod h1:A2ZSr2oMOBdJvakadgNbqXUCKq8FUOX8kQQ+0rwe+RY=
+example.com/indirect v1.1.0 h1:+Bpmvc82oOmzem0LFkjyJIjlVpWlcLW6fOgXFdhRrbI=
+example.com/indirect v1.1.0/go.mod h1:/0iKHiWWvuTI3gvHTWqP88o1H+UB8bac8obv5XTYAO0=
