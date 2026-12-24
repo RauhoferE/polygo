@@ -6,10 +6,6 @@ import (
 	"github.com/RauhoferE/polygo/internal/model"
 )
 
-// stdlib is the module name that vulndb and the scanners use for the standard
-// library.
-const stdlib = "stdlib"
-
 // Mismatch is a finding whose module and version are not what the analysed
 // module is built with.
 type Mismatch struct {
@@ -22,11 +18,14 @@ type Mismatch struct {
 // findings from a nested module's go.mod and an outdated report.
 //
 // Replaced modules are compared by their replacement, since that is the code
-// that is built and what scanners report. Findings in the standard library
-// never match, because it is not part of the module graph.
+// that is built and what scanners report. Findings in the standard library are
+// ignored, because it is not part of the module graph.
 func CrossCheck(mods []model.Module, findings []model.Finding) []Mismatch {
 	var out []Mismatch
 	for _, f := range findings {
+		if model.IsStdlib(f.Module) {
+			continue
+		}
 		if reason := mismatchReason(mods, f); reason != "" {
 			out = append(out, Mismatch{Finding: f, Reason: reason})
 		}
@@ -36,9 +35,6 @@ func CrossCheck(mods []model.Module, findings []model.Finding) []Mismatch {
 
 // mismatchReason returns "" if f matches a module in mods.
 func mismatchReason(mods []model.Module, f model.Finding) string {
-	if f.Module == stdlib {
-		return "standard library, its version depends on the Go toolchain and not on the module graph"
-	}
 	reason := "module is not in the resolved graph"
 	for _, m := range mods {
 		used := m.Effective()

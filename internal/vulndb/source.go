@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -32,6 +33,7 @@ type Source interface {
 	// Vulns returns the index of all vulnerabilities with their aliases.
 	Vulns(ctx context.Context) ([]VulnAliases, error)
 	// Entry returns the vulnerability with the given Go ID, e.g. GO-2023-2102.
+	// Entries are cached and shared, so callers must not modify them.
 	Entry(ctx context.Context, id string) (*Entry, error)
 }
 
@@ -58,22 +60,29 @@ type source struct {
 	// read returns the content of a file such as "index/db.json". If it does
 	// not exist, the error wraps ErrNotFound.
 	read func(ctx context.Context, name string) ([]byte, error)
+
+	mu      sync.Mutex
+	entries map[string]*Entry // cache
+}
+
+func newSource(read func(ctx context.Context, name string) ([]byte, error)) *source {
+	return &source{read: read, entries: map[string]*Entry{}}
 }
 
 func newDirSource(dir string) Source {
-	return source{func(_ context.Context, name string) ([]byte, error) {
+	return newSource(func(_ context.Context, name string) ([]byte, error) {
 		data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(name)))
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, fmt.Errorf("%w: %w", ErrNotFound, err)
 		}
 		return data, err
-	}}
+	})
 }
 
 func newHTTPSource(baseURL string) Source {
 	baseURL = strings.TrimRight(baseURL, "/")
 	client := &http.Client{Timeout: 30 * time.Second}
-	return source{func(ctx context.Context, name string) ([]byte, error) {
+	return newSource(func(ctx context.Context, name string) ([]byte, error) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/"+name, nil)
 		if err != nil {
 			return nil, err
@@ -90,10 +99,10 @@ func newHTTPSource(baseURL string) Source {
 			return nil, fmt.Errorf("%w: %s", ErrNotFound, req.URL)
 		}
 		return nil, fmt.Errorf("GET %s: %s", req.URL, resp.Status)
-	}}
+	})
 }
 
-func (s source) Modified(ctx context.Context) (time.Time, error) {
+func (s *source) Modified(ctx context.Context) (time.Time, error) {
 	var db struct {
 		Modified time.Time `json:"modified"`
 	}
@@ -106,13 +115,13 @@ func (s source) Modified(ctx context.Context) (time.Time, error) {
 	return db.Modified, nil
 }
 
-func (s source) Modules(ctx context.Context) ([]ModuleVulns, error) {
+func (s *source) Modules(ctx context.Context) ([]ModuleVulns, error) {
 	var mods []ModuleVulns
 	err := s.decode(ctx, "index/modules.json", &mods)
 	return mods, err
 }
 
-func (s source) Vulns(ctx context.Context) ([]VulnAliases, error) {
+func (s *source) Vulns(ctx context.Context) ([]VulnAliases, error) {
 	var vulns []VulnAliases
 	err := s.decode(ctx, "index/vulns.json", &vulns)
 	return vulns, err
@@ -120,10 +129,15 @@ func (s source) Vulns(ctx context.Context) ([]VulnAliases, error) {
 
 var goID = regexp.MustCompile(`^GO-\d{4}-\d{4,}$`)
 
-func (s source) Entry(ctx context.Context, id string) (*Entry, error) {
+func (s *source) Entry(ctx context.Context, id string) (*Entry, error) {
 	// The ID becomes part of a path and can come from a scanner report.
 	if !goID.MatchString(id) {
 		return nil, fmt.Errorf("vulndb: %q is not a Go vulnerability ID", id)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if e := s.entries[id]; e != nil {
+		return e, nil
 	}
 	var e Entry
 	if err := s.decode(ctx, "ID/"+id+".json", &e); err != nil {
@@ -132,10 +146,11 @@ func (s source) Entry(ctx context.Context, id string) (*Entry, error) {
 	if e.ID != id {
 		return nil, fmt.Errorf("vulndb: ID/%s.json contains entry %q", id, e.ID)
 	}
+	s.entries[id] = &e
 	return &e, nil
 }
 
-func (s source) decode(ctx context.Context, name string, v any) error {
+func (s *source) decode(ctx context.Context, name string, v any) error {
 	data, err := s.read(ctx, name)
 	if err != nil {
 		return fmt.Errorf("vulndb: %w", err)

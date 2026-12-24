@@ -20,43 +20,63 @@ import (
 //
 // Findings without a matching entry have the final class NoGoVuln and must be
 // skipped by later phases. All others have the class ClassUnknown.
-func MapFindings(ctx context.Context, src Source, findings []model.Finding) ([]model.Result, error) {
+//
+// Issues in the standard library or the go command are out of scope. They are
+// not in the results, only their number is returned as stdlib. An issue counts
+// as such if the scanner reports it for the standard library, or if all entries
+// for its ID affect nothing else.
+func MapFindings(ctx context.Context, src Source, findings []model.Finding) (results []model.Result, stdlib int, err error) {
 	vulns, err := src.Vulns(ctx)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	index := newAliasIndex(vulns)
-	entries := map[string]*Entry{} // the same entry often affects several findings
 
-	var results []model.Result
-	seen := map[string]int{} // issue to index in results
+	seen := map[string]int{} // issue to index in results, -1 if excluded
 	for _, f := range findings {
-		var ids []string
+		var ids, stdlibIDs []string
 		for _, id := range index[f.ReportedID] {
-			e := entries[id]
-			if e == nil {
-				if e, err = src.Entry(ctx, id); err != nil {
-					return nil, fmt.Errorf("map %s: %w", f.ReportedID, err)
-				}
-				entries[id] = e
+			e, err := src.Entry(ctx, id)
+			if err != nil {
+				return nil, 0, fmt.Errorf("map %s: %w", f.ReportedID, err)
 			}
-			if e.Withdrawn == nil && e.affects(f.Module) {
+			switch {
+			case e.Withdrawn != nil:
+			case e.affects(f.Module):
 				ids = append(ids, id)
+			case e.onlyStdlib():
+				stdlibIDs = append(stdlibIDs, id)
 			}
 		}
-		if len(ids) == 0 {
+		excluded := model.IsStdlib(f.Module)
+		if len(ids) == 0 && len(stdlibIDs) > 0 {
+			excluded = true
+			ids = stdlibIDs
+		}
+
+		if len(ids) > 0 {
+			issue := strings.Join(append([]string{f.Scanner, f.Module, f.Version}, ids...), " ")
+			if i, ok := seen[issue]; ok {
+				if i >= 0 {
+					results[i].AlsoReportedAs = append(results[i].AlsoReportedAs, f.ReportedID)
+				}
+				continue
+			}
+			seen[issue] = len(results)
+			if excluded {
+				seen[issue] = -1
+			}
+		}
+		switch {
+		case excluded:
+			stdlib++
+		case len(ids) == 0:
 			results = append(results, model.Result{Finding: f, Class: model.NoGoVuln})
-			continue
+		default:
+			results = append(results, model.Result{Finding: f, GoIDs: ids})
 		}
-		issue := strings.Join(append([]string{f.Scanner, f.Module, f.Version}, ids...), " ")
-		if i, ok := seen[issue]; ok {
-			results[i].AlsoReportedAs = append(results[i].AlsoReportedAs, f.ReportedID)
-			continue
-		}
-		seen[issue] = len(results)
-		results = append(results, model.Result{Finding: f, GoIDs: ids})
 	}
-	return results, nil
+	return results, stdlib, nil
 }
 
 // aliasIndex maps advisory IDs to the sorted IDs of the Go entries for them. A
@@ -81,4 +101,10 @@ func newAliasIndex(vulns []VulnAliases) aliasIndex {
 // affects reports whether e lists the module, in whatever version.
 func (e *Entry) affects(module string) bool {
 	return slices.ContainsFunc(e.Affected, func(a Affected) bool { return a.Module.Path == module })
+}
+
+// onlyStdlib reports whether e affects only the standard library or go command.
+func (e *Entry) onlyStdlib() bool {
+	return len(e.Affected) > 0 &&
+		!slices.ContainsFunc(e.Affected, func(a Affected) bool { return !model.IsStdlib(a.Module.Path) })
 }

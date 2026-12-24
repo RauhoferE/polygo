@@ -117,7 +117,7 @@ func TestCrossCheck(t *testing.T) {
 		{"example.com/forked", "v1.0.0", "replaced by example.com/fork@v1.0.1"},
 		{"example.com/local", "v1.0.0", "replaced by ./local"},
 		{"example.com/other", "v1.0.0", "not in the resolved graph"},
-		{"stdlib", "v1.21.0", "standard library"},
+		{"stdlib", "v1.21.0", ""}, // not compared
 	}
 	for _, tt := range tests {
 		f := trivyFinding("CVE-1", tt.module, tt.version)

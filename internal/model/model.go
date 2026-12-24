@@ -30,11 +30,25 @@ type Finding struct {
 	Scanner    string
 }
 
+// IsStdlib reports whether module is one of the names that vulndb and the scanners
+// use for the standard library and the go command. They are out of scope.
+func IsStdlib(module string) bool {
+	return module == "stdlib" || module == "toolchain"
+}
+
 // One vulnerable function or method from the vulndb
 type VulnSymbol struct {
 	GoID    string
 	Package string
-	Symbol  string
+	Symbol  string // "Func" or "Type.Method"
+	// Platforms on which the symbol is vulnerable according to vulndb, empty for all.
+	GOOS, GOARCH []string
+}
+
+// One vulnerable package from the vulndb
+type VulnPackage struct {
+	GoID string
+	Path string
 }
 
 // One concrete configuration
@@ -45,7 +59,8 @@ type BuildVector struct {
 	Env          map[string]string
 }
 
-// Class: the six result classes.
+// Class is the outcome for a finding: one of the six result classes, or
+// NotAffected.
 type Class int
 
 const (
@@ -54,8 +69,12 @@ const (
 	Unreachable
 	ReachableAll
 	ConfigDependent
-	NoData
+	NoData   // vulndb does not list the symbols of every affected package
 	NoGoVuln // the finding has no entry in the Go vulnerability database
+	// NotAffected means the reported version is outside the affected ranges in
+	// vulndb. This is a disagreement between the scanner and vulndb and not a
+	// reachability result, so it is reported separately.
+	NotAffected
 )
 
 // what Reach produces and Report prints
@@ -64,9 +83,13 @@ type Result struct {
 	// AlsoReportedAs lists the other IDs the scanner reported for the same issue,
 	// e.g. the GHSA ID if Finding has the CVE ID.
 	AlsoReportedAs []string
-	GoIDs          []string // sorted; empty if there is no Go vulnerability
-	Symbols        []VulnSymbol
-	Class          Class
-	Condition      string // R(v) in build-constraint syntax, e.g. "linux && cgo"
-	Witness        *BuildVector
+	GoIDs          []string     // sorted; empty if there is no Go vulnerability
+	Symbols        []VulnSymbol // may be set even if the class is NoData
+	// PackagesWithoutSymbols lists the affected packages for which vulndb has no
+	// symbols. With class NoData, Symbols is not empty for a mixed entry, and both
+	// are empty if the entry lists no packages.
+	PackagesWithoutSymbols []VulnPackage
+	Class                  Class
+	Condition              string // R(v) in build-constraint syntax, e.g. "linux && cgo"
+	Witness                *BuildVector
 }

@@ -20,11 +20,15 @@ func unmapped(f model.Finding) model.Result {
 	return model.Result{Finding: f, Class: model.NoGoVuln}
 }
 
-func checkMapping(t *testing.T, src Source, findings []model.Finding, want ...model.Result) {
+// checkMapping also checks the number of excluded standard library issues.
+func checkMapping(t *testing.T, src Source, findings []model.Finding, wantStdlib int, want ...model.Result) {
 	t.Helper()
-	got, err := MapFindings(t.Context(), src, findings)
+	got, stdlib, err := MapFindings(t.Context(), src, findings)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if stdlib != wantStdlib {
+		t.Errorf("got %d standard library issues, want %d", stdlib, wantStdlib)
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("\n got %+v\nwant %+v", got, want)
@@ -41,7 +45,6 @@ func TestMapFindings(t *testing.T) {
 		{"CVE", finding("CVE-2023-39325", net), []string{"GO-2023-2102"}},
 		{"GHSA", finding("GHSA-4374-p667-p6c8", net), []string{"GO-2023-2102"}},
 		{"GO ID", finding("GO-2023-2102", net), []string{"GO-2023-2102"}},
-		{"second module of the entry", finding("CVE-2023-39325", "stdlib"), []string{"GO-2023-2102"}},
 		{"unknown CVE", finding("CVE-1999-0001", net), nil},
 		{"unknown GO ID", finding("GO-1999-0001", net), nil},
 		{"empty ID", finding("", net), nil},
@@ -56,7 +59,7 @@ func TestMapFindings(t *testing.T) {
 				if tt.goIDs != nil {
 					want = mapped(tt.finding, tt.goIDs...)
 				}
-				checkMapping(t, src, []model.Finding{tt.finding}, want)
+				checkMapping(t, src, []model.Finding{tt.finding}, 0, want)
 			})
 		}
 	}
@@ -66,7 +69,6 @@ func TestMapFindingsMergesSameIssue(t *testing.T) {
 	src := sources(t)["dir"]
 	const net = "golang.org/x/net"
 	cve, ghsa, goID := finding("CVE-2023-39325", net), finding("GHSA-4374-p667-p6c8", net), finding("GO-2023-2102", net)
-	std := finding("CVE-2023-39325", "stdlib")
 	otherVersion := ghsa
 	otherVersion.Version = "v0.2.0"
 	otherScanner := ghsa
@@ -76,10 +78,9 @@ func TestMapFindingsMergesSameIssue(t *testing.T) {
 	merged := mapped(cve, "GO-2023-2102")
 	merged.AlsoReportedAs = []string{"GHSA-4374-p667-p6c8", "GO-2023-2102"}
 	checkMapping(t, src,
-		[]model.Finding{cve, unknown1, std, ghsa, otherVersion, otherScanner, unknown2, goID},
+		[]model.Finding{cve, unknown1, ghsa, otherVersion, otherScanner, unknown2, goID}, 0,
 		merged,
 		unmapped(unknown1),
-		mapped(std, "GO-2023-2102"),
 		mapped(otherVersion, "GO-2023-2102"),
 		mapped(otherScanner, "GO-2023-2102"),
 		unmapped(unknown2),
@@ -115,7 +116,7 @@ func TestMapFindingsOneToMany(t *testing.T) {
 		`{"id": "GO-2024-0003", "aliases": ["CVE-1"], "affected": [{"package": {"name": "example.com/b"}}]}`,
 	)
 	cve, ghsa, b := finding("CVE-1", "example.com/a"), finding("GHSA-1", "example.com/a"), finding("CVE-1", "example.com/b")
-	checkMapping(t, src, []model.Finding{cve, ghsa, b},
+	checkMapping(t, src, []model.Finding{cve, ghsa, b}, 0,
 		mapped(cve, "GO-2024-0001", "GO-2024-0002"),
 		mapped(ghsa, "GO-2024-0001"), // covers less than the CVE, so not the same issue
 		mapped(b, "GO-2024-0003"),
@@ -128,7 +129,7 @@ func TestMapFindingsIgnoresWithdrawn(t *testing.T) {
 		`{"id": "GO-2024-0002", "aliases": ["CVE-1"], "affected": [{"package": {"name": "example.com/a"}}]}`,
 	)
 	cve, goID := finding("CVE-1", "example.com/a"), finding("GO-2024-0001", "example.com/a")
-	checkMapping(t, src, []model.Finding{cve, goID}, mapped(cve, "GO-2024-0002"), unmapped(goID))
+	checkMapping(t, src, []model.Finding{cve, goID}, 0, mapped(cve, "GO-2024-0002"), unmapped(goID))
 }
 
 // Database problems must not turn findings into "no Go vulnerability".
@@ -138,8 +139,26 @@ func TestMapFindingsDatabaseErrors(t *testing.T) {
 		"no index":      {},
 		"missing entry": {"index/vulns.json": `[{"id": "GO-2024-0001", "aliases": ["CVE-1"]}]`},
 	} {
-		if got, err := MapFindings(t.Context(), snapshot(t, files), findings); err == nil {
+		if got, _, err := MapFindings(t.Context(), snapshot(t, files), findings); err == nil {
 			t.Errorf("%s: got %+v and no error", name, got)
 		}
 	}
+}
+
+func TestMapFindingsExcludesStdlib(t *testing.T) {
+	src := entrySnapshot(t,
+		`{"id": "GO-2024-0001", "aliases": ["CVE-1", "GHSA-1"], "affected": [{"package": {"name": "stdlib"}}, {"package": {"name": "toolchain"}}]}`,
+		`{"id": "GO-2024-0002", "aliases": ["CVE-2"], "affected": [{"package": {"name": "stdlib"}}, {"package": {"name": "example.com/a"}}]}`,
+	)
+	both := finding("CVE-2", "example.com/a")
+	other := finding("CVE-2", "example.com/b")
+	checkMapping(t, src, []model.Finding{
+		finding("CVE-1", "stdlib"),
+		finding("GHSA-1", "stdlib"),        // same issue as CVE-1, not counted again
+		finding("CVE-1", "example.com/a"),  // the entry only affects the standard library
+		finding("CVE-1", "toolchain"),      //
+		finding("CVE-2", "stdlib"),         // the entry also affects a, but the finding is not about it
+		finding("CVE-1999-0001", "stdlib"), // no entry, but still the standard library
+		both, other,
+	}, 5, mapped(both, "GO-2024-0002"), unmapped(other))
 }

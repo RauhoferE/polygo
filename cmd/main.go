@@ -54,17 +54,22 @@ func main() {
 			fmt.Fprintf(os.Stderr, "warning: %s: %s in %s@%s: %s\n", f.Scanner, f.ReportedID, f.Module, f.Version, m.Reason)
 		}
 
-		results, err := vulndb.MapFindings(ctx, db, findings)
+		results, stdlib, err := vulndb.MapFindings(ctx, db, findings)
 		if err != nil {
 			fatal(err)
 		}
-		noGoVuln := 0
-		for _, r := range results {
-			if r.Class == model.NoGoVuln {
-				noGoVuln++
-			}
+		if err := vulndb.AddSymbols(ctx, db, results); err != nil {
+			fatal(err)
 		}
-		fmt.Printf("issues: %d, without a Go vulnerability: %d\n", len(results), noGoVuln)
+		count := map[model.Class]int{}
+		for _, r := range results {
+			count[r.Class]++
+		}
+		fmt.Println("issues to analyse:", count[model.ClassUnknown])
+		fmt.Println("no data:", count[model.NoData])
+		fmt.Println("no Go vulnerability:", count[model.NoGoVuln])
+		fmt.Println("not affected (version):", count[model.NotAffected])
+		fmt.Println("excluded: standard library:", stdlib)
 	}
 }
 
