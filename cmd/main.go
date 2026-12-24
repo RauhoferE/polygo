@@ -7,6 +7,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/RauhoferE/polygo/internal/constraints"
 	"github.com/RauhoferE/polygo/internal/input"
 	"github.com/RauhoferE/polygo/internal/model"
 	"github.com/RauhoferE/polygo/internal/vulndb"
@@ -41,6 +42,21 @@ func main() {
 	fmt.Println("module:", fs.Arg(0), "trivy:", *trivy)
 	fmt.Println("vulndb:", *vulndbURL, "modified:", dbModified.Format(time.RFC3339))
 	fmt.Println("resolved modules:", len(mods))
+
+	files, warnings, err := constraints.Extract(mods)
+	if err != nil {
+		fatal(err)
+	}
+	constrained := 0
+	for _, f := range files {
+		if f.Constraint() != nil {
+			constrained++
+		}
+	}
+	fmt.Printf("go files: %d, with build constraints: %d\n", len(files), constrained)
+	for _, w := range warnings {
+		fmt.Fprintln(os.Stderr, "warning: ignored", w)
+	}
 
 	if *trivy != "" {
 		findings, err := input.LoadFindings(input.Trivy{}, *trivy)
