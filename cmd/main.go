@@ -5,8 +5,10 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"time"
 
 	"github.com/RauhoferE/polygo/internal/input"
+	"github.com/RauhoferE/polygo/internal/vulndb"
 )
 
 func main() {
@@ -15,17 +17,28 @@ func main() {
 	}
 	fs := flag.NewFlagSet("analyze", flag.ExitOnError)
 	trivy := fs.String("trivy", "", "path to a Trivy JSON report")
-	vulndb := fs.String("vulndb", "https://vuln.go.dev", "vulndb URL or file:// snapshot")
+	vulndbURL := fs.String("vulndb", vulndb.DefaultURL, "vulndb URL or file:///path/to/snapshot")
 	fs.Parse(os.Args[2:])
 	if fs.NArg() != 1 {
 		usage()
 	}
 
-	mods, err := input.LoadModules(context.Background(), fs.Arg(0))
+	ctx := context.Background()
+	db, err := vulndb.Open(*vulndbURL)
 	if err != nil {
 		fatal(err)
 	}
-	fmt.Println("module:", fs.Arg(0), "trivy:", *trivy, "vulndb:", *vulndb)
+	dbModified, err := db.Modified(ctx)
+	if err != nil {
+		fatal(err)
+	}
+
+	mods, err := input.LoadModules(ctx, fs.Arg(0))
+	if err != nil {
+		fatal(err)
+	}
+	fmt.Println("module:", fs.Arg(0), "trivy:", *trivy)
+	fmt.Println("vulndb:", *vulndbURL, "modified:", dbModified.Format(time.RFC3339))
 	fmt.Println("resolved modules:", len(mods))
 
 	if *trivy != "" {

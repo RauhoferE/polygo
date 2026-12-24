@@ -100,6 +100,22 @@ go run ./cmd analyze scan/projects/hugo     # Hugo checkout
 go run ./cmd analyze internal               # shows the "no go.mod found" error
 ```
 
+### Run offline with a vulndb snapshot
+
+By default the tool queries https://vuln.go.dev. For reproducible experiments, download a snapshot once and use it instead.
+The script needs `curl` and `unzip` and does not overwrite an existing snapshot.
+
+```bash
+scripts/fetch-vulndb.sh                 # to scan/vulndb, or pass another directory
+go run ./cmd analyze --vulndb "file://$PWD/scan/vulndb" .
+```
+
+govulncheck can use the same snapshot, which helps with cross-checking results:
+
+```bash
+go tool govulncheck -db "file://$PWD/scan/vulndb" ./...
+```
+
 ### Run tests
 
 ```
