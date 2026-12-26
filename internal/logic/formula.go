@@ -5,13 +5,25 @@ import (
 	"go/build/constraint"
 )
 
-// builder is what BDDs and CNF have in common.
-type builder[T any] interface {
+// Formulas are the operations that [Manager] and [Solver] have in common, for code that
+// builds the same formula with either of them.
+type Formulas[T any] interface {
 	True() T
 	False() T
+	Var(name string) T
+	Vars(names ...string) []T
+	Expr(constraint.Expr) (T, error)
 	Not(T) T
 	And(...T) T
 	Or(...T) T
+	Implies(f, g T) T
+	Iff(f, g T) T
+	AtMostOne(...T) T
+	ExactlyOne(...T) T
+}
+
+type builder[T any] interface {
+	Formulas[T]
 	variable(i int) T
 }
 
@@ -62,7 +74,7 @@ func convertBoth[T any](b builder[T], reg *Registry, x, y constraint.Expr) (f, g
 
 // count returns the formulas "none of fs is true" and "exactly one of fs is true".
 // It starts at the end, so that a BDD over variables in order grows at its root.
-func count[T any](b builder[T], fs []T) (none, one T) {
+func count[T any](b Formulas[T], fs []T) (none, one T) {
 	none, one = b.True(), b.False()
 	for i := len(fs) - 1; i >= 0; i-- {
 		f, not := fs[i], b.Not(fs[i])

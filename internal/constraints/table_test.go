@@ -165,8 +165,10 @@ func TestTable(t *testing.T) {
 	if got, want := table.UserTags(), []string{"bar", "foo"}; !slices.Equal(got, want) {
 		t.Errorf("UserTags() = %v, want %v", got, want)
 	}
-	if got, want := table.Registry.Tags(), []string{"amd64.v2", "bar", "foo", "gc", "go1.21"}; !slices.Equal(got, want) {
-		t.Errorf("Registry.Tags() = %v, want %v", got, want)
+	wantTags := append(toolchainTags(), "bar", "foo")
+	slices.Sort(wantTags)
+	if got := table.Registry.Tags(); !slices.Equal(got, wantTags) {
+		t.Errorf("Registry.Tags() = %v, want %v", got, wantTags)
 	}
 	if table.Files[1].PC != table.Files[3].PC {
 		t.Error("the same condition as a suffix and in the line has different PCs")

@@ -59,6 +59,12 @@ func main() {
 	}
 	fmt.Printf("go files: %d, unconditional: %d, conditional: %d\n", len(files), unconditional, len(files)-unconditional)
 	fmt.Println("user tags:", len(table.UserTags()))
+	ports, err := constraints.LoadPorts(ctx)
+	if err != nil {
+		fatal(err)
+	}
+	phi := constraints.Toolchain(table.Logic, table.Registry, ports)
+	fmt.Printf("toolchain rules: %d platforms, %d BDD nodes\n", len(ports), table.Logic.Size(phi))
 	for _, w := range warnings {
 		fmt.Fprintln(os.Stderr, "warning: ignored", w)
 	}

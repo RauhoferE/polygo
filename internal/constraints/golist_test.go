@@ -116,12 +116,17 @@ func listFiles(t *testing.T, c config, dir string, patterns ...string) []string 
 }
 
 // checkGoList compares the files whose constraints are satisfied with go list. The
-// presence conditions have to give the same answers.
+// presence conditions have to give the same answers, and Φ_toolchain has to allow the
+// configuration.
 func checkGoList(t *testing.T, c config, dir string, files []File, want []string) {
 	t.Helper()
 	satisfied := c.tags(t)
 	table := newTable(t, files)
 	this := c.formula(table, satisfied)
+	phi := Toolchain(table.Logic, table.Registry, loadPorts(t))
+	if !table.Logic.Satisfiable(table.Logic.And(phi, this)) {
+		t.Error("Φ_toolchain does not allow the configuration")
+	}
 	var got []string
 	for _, f := range table.Files {
 		expr := f.Constraint()

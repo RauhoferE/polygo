@@ -211,18 +211,9 @@ func perfRun(t *testing.T) string {
 	return out.String()
 }
 
-// formulas are the operations toolchain needs, of a Manager or a Solver.
-type formulas[T any] interface {
-	Var(string) T
-	Vars(...string) []T
-	And(...T) T
-	Or(...T) T
-	Implies(T, T) T
-	ExactlyOne(...T) T
-}
-
-// toolchain returns Φ_toolchain: one supported port, cgo only where it is supported.
-func toolchain[T any](b formulas[T], reg *Registry, ports []port) T {
+// toolchain returns the main part of Φ_toolchain: one supported port, cgo only where it
+// is supported. The complete one is in package constraints.
+func toolchain[T any](b Formulas[T], reg *Registry, ports []port) T {
 	var all, cgo []T
 	for _, p := range ports {
 		x := b.And(b.Var(p.GOOS), b.Var(p.GOARCH))

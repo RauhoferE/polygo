@@ -10,7 +10,8 @@ import (
 // Cgo is the name of the variable for CGO_ENABLED=1.
 const Cgo = "cgo"
 
-// unixOS are the GOOS values that satisfy the build tag unix.
+// unixOS are the GOOS values that satisfy the build tag unix. Copied from UnixOS in Go
+// 1.27, src/internal/syslist/syslist.go, which cannot be imported.
 var unixOS = []string{
 	"aix", "android", "darwin", "dragonfly", "freebsd", "hurd", "illumos",
 	"ios", "linux", "netbsd", "openbsd", "solaris",
@@ -92,10 +93,10 @@ func (r *Registry) mustIndex(name string) int {
 	return i
 }
 
-// satisfying returns the variables of which any satisfies the build tag, as in
-// matchTag of go/build. Usually that is only the one of the same name, but
-// GOOS=android, for example, also satisfies linux. A tag set with -tags only ever
-// satisfies its own name, even if it is called like a GOOS.
+// satisfying returns the variables of which any satisfies the build tag. The rules are
+// copied from matchTag in Go 1.27, src/go/build/build.go. Usually that is only the one
+// of the same name, but GOOS=android, for example, also satisfies linux. A tag set with
+// -tags only ever satisfies its own name, even if it is called like a GOOS.
 func (r *Registry) satisfying(tag string) ([]int, error) {
 	var vars []int
 	if i, ok := r.index[canonical(tag)]; ok {

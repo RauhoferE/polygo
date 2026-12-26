@@ -15,7 +15,7 @@ type Presence struct {
 	File
 	PC logic.BDD
 	// Unconditional means that PC is true by itself. A file without it can still be
-	// in every valid configuration, e.g. with the constraint go1.1.
+	// in every valid configuration, e.g. with the constraint go1.1, see [Toolchain].
 	Unconditional bool
 }
 
@@ -30,15 +30,16 @@ type Table struct {
 // NewTable computes the presence conditions of files.
 //
 // There is a variable for every GOOS and GOARCH value Go knows, also those without a
-// supported port, for cgo, and for every other tag in the files. The PCs do not
-// relate them to each other: that only one GOOS is set, for example, or that go1.21
-// implies go1.20, is not part of a PC.
+// supported port, for cgo, for every tag the toolchain can set, and for every other
+// tag in the files. The PCs do not relate them to each other: that only one GOOS is
+// set, for example, is not part of a PC but of [Toolchain].
 func NewTable(files []File) (*Table, error) {
 	exprs := make([]constraint.Expr, len(files))
 	for i, f := range files {
 		exprs[i] = f.Constraint()
 	}
-	reg, err := logic.NewRegistry(slices.Collect(maps.Keys(knownOS)), slices.Collect(maps.Keys(knownArch)), logic.Tags(exprs...))
+	tags := append(logic.Tags(exprs...), toolchainTags()...)
+	reg, err := logic.NewRegistry(slices.Collect(maps.Keys(knownOS)), slices.Collect(maps.Keys(knownArch)), tags)
 	if err != nil {
 		return nil, err
 	}
