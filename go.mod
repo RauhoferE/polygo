@@ -4,7 +4,11 @@ go 1.27.0
 
 toolchain go1.27.4
 
-require golang.org/x/mod v0.43.0
+require (
+	github.com/crillab/gophersat v1.4.0
+	github.com/dalzilio/rudd v1.1.0
+	golang.org/x/mod v0.43.0
+)
 
 require (
 	github.com/BurntSushi/toml v1.4.1-0.20240526193622-a339e1f7089c // indirect
