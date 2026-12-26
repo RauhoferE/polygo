@@ -47,13 +47,18 @@ func main() {
 	if err != nil {
 		fatal(err)
 	}
-	constrained := 0
-	for _, f := range files {
-		if f.Constraint() != nil {
-			constrained++
+	table, err := constraints.NewTable(files)
+	if err != nil {
+		fatal(err)
+	}
+	unconditional := 0
+	for _, f := range table.Files {
+		if f.Unconditional {
+			unconditional++
 		}
 	}
-	fmt.Printf("go files: %d, with build constraints: %d\n", len(files), constrained)
+	fmt.Printf("go files: %d, unconditional: %d, conditional: %d\n", len(files), unconditional, len(files)-unconditional)
+	fmt.Println("user tags:", len(table.UserTags()))
 	for _, w := range warnings {
 		fmt.Fprintln(os.Stderr, "warning: ignored", w)
 	}

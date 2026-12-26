@@ -30,8 +30,8 @@ type Registry struct {
 // duplicates allowed. Tags may include names that need no variable of their own:
 // GOOS and GOARCH values, cgo and unix are left out.
 //
-// goos and goarch should be all values of the toolchain. Any other name, even one
-// like nacl, is an ordinary tag that a build can set with -tags.
+// goos and goarch should be all values that may occur as a tag. Any other name, even
+// one like nacl, is an ordinary tag that a build can set with -tags.
 func NewRegistry(goos, goarch, tags []string) (*Registry, error) {
 	for _, name := range slices.Concat(goos, goarch) {
 		if name == Cgo || name == "unix" || slices.Contains(goos, name) && slices.Contains(goarch, name) {

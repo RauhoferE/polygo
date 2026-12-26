@@ -39,49 +39,55 @@ func extract(t *testing.T, mods ...model.Module) []File {
 	return files
 }
 
+var constraintFixtures = []struct {
+	name, file, src    string
+	line, goos, goarch string
+	cgo                bool
+	all                string // the conjunction
+	// The presence condition over variables, "" for true. Unlike the tag linux, the
+	// variable linux does not include GOOS=android.
+	pc string
+}{
+	{name: "no constraint", file: "a.go", src: "package a\n"},
+	{
+		name: "go:build", file: "a.go", src: "//go:build linux && !foo\n\npackage a\n",
+		line: "linux && !foo", all: "linux && !foo", pc: "(linux && !foo) || (android && !foo)",
+	},
+	{
+		name: "+build", file: "a.go", src: "// +build linux,!foo darwin\n// +build amd64\n\npackage a\n",
+		line: "((linux && !foo) || darwin) && amd64", all: "((linux && !foo) || darwin) && amd64",
+		pc: "amd64 && (darwin || ios || (!foo && (android || linux)))",
+	},
+	{
+		name: "both, go:build wins", file: "a.go", src: "//go:build linux\n// +build windows\n\npackage a\n",
+		line: "linux", all: "linux", pc: "android || linux",
+	},
+	{
+		name: "both, reverse order", file: "a.go", src: "// +build windows\n\n//go:build linux\n\npackage a\n",
+		line: "linux", all: "linux", pc: "android || linux",
+	},
+	{name: "GOOS suffix", file: "a_windows.go", src: "package a\n", goos: "windows", all: "windows", pc: "windows"},
+	{name: "GOARCH suffix", file: "a_arm64.go", src: "package a\n", goarch: "arm64", all: "arm64", pc: "arm64"},
+	{
+		name: "GOOS_GOARCH suffix", file: "a_linux_amd64.go", src: "package a\n",
+		goos: "linux", goarch: "amd64", all: "linux && amd64", pc: "!(!linux && !android) && amd64",
+	},
+	{name: `import "C"`, file: "a.go", src: "package a\n\n// int x;\nimport \"C\"\n", cgo: true, all: "cgo", pc: "cgo"},
+	{
+		name: `import "C" in a group`, file: "a.go", src: "package a\n\nimport \"fmt\"\nimport (\n\t\"os\"\n\t\"C\"\n)\n",
+		cgo: true, all: "cgo", pc: "cgo",
+	},
+	{
+		name: "all parts", file: "a_linux_amd64.go", src: "//go:build foo || bar\n\npackage a\n\nimport \"C\"\n",
+		line: "foo || bar", goos: "linux", goarch: "amd64", cgo: true,
+		all: "linux && amd64 && (foo || bar) && cgo",
+		pc:  "cgo && amd64 && (linux || android) && !(!bar && !foo)",
+	},
+	{name: "ignore is an ordinary tag", file: "a.go", src: "//go:build ignore\n\npackage a\n", line: "ignore", all: "ignore", pc: "ignore"},
+}
+
 func TestExtractConstraints(t *testing.T) {
-	tests := []struct {
-		name, file, src    string
-		line, goos, goarch string
-		cgo                bool
-		all                string // the conjunction
-	}{
-		{name: "no constraint", file: "a.go", src: "package a\n"},
-		{
-			name: "go:build", file: "a.go", src: "//go:build linux && !foo\n\npackage a\n",
-			line: "linux && !foo", all: "linux && !foo",
-		},
-		{
-			name: "+build", file: "a.go", src: "// +build linux,!foo darwin\n// +build amd64\n\npackage a\n",
-			line: "((linux && !foo) || darwin) && amd64", all: "((linux && !foo) || darwin) && amd64",
-		},
-		{
-			name: "both, go:build wins", file: "a.go", src: "//go:build linux\n// +build windows\n\npackage a\n",
-			line: "linux", all: "linux",
-		},
-		{
-			name: "both, reverse order", file: "a.go", src: "// +build windows\n\n//go:build linux\n\npackage a\n",
-			line: "linux", all: "linux",
-		},
-		{name: "GOOS suffix", file: "a_windows.go", src: "package a\n", goos: "windows", all: "windows"},
-		{name: "GOARCH suffix", file: "a_arm64.go", src: "package a\n", goarch: "arm64", all: "arm64"},
-		{
-			name: "GOOS_GOARCH suffix", file: "a_linux_amd64.go", src: "package a\n",
-			goos: "linux", goarch: "amd64", all: "linux && amd64",
-		},
-		{name: `import "C"`, file: "a.go", src: "package a\n\n// int x;\nimport \"C\"\n", cgo: true, all: "cgo"},
-		{
-			name: `import "C" in a group`, file: "a.go", src: "package a\n\nimport \"fmt\"\nimport (\n\t\"os\"\n\t\"C\"\n)\n",
-			cgo: true, all: "cgo",
-		},
-		{
-			name: "all parts", file: "a_linux_amd64.go", src: "//go:build foo || bar\n\npackage a\n\nimport \"C\"\n",
-			line: "foo || bar", goos: "linux", goarch: "amd64", cgo: true,
-			all: "linux && amd64 && (foo || bar) && cgo",
-		},
-		{name: "ignore is an ordinary tag", file: "a.go", src: "//go:build ignore\n\npackage a\n", line: "ignore", all: "ignore"},
-	}
-	for _, tt := range tests {
+	for _, tt := range constraintFixtures {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := writeModule(t, map[string]string{tt.file: tt.src})
 			files := extract(t, model.Module{Path: "example.com/a", Dir: dir})
@@ -175,23 +181,24 @@ func TestExtractWarnings(t *testing.T) {
 }
 
 // The positions in which go/build accepts constraint lines.
+var positionFixtures = []struct{ name, src, want string }{
+	{"go:build after a license comment", "// License\n\n//go:build a\n\npackage p\n", "a"},
+	{"go:build without blank line", "//go:build a\npackage p\n", "a"},
+	{"go:build after a block comment", "/* License\n*/\n//go:build a\n\npackage p\n", "a"},
+	{"go:build in a block comment", "/*\n//go:build a\n*/\n\npackage p\n", ""},
+	{"go:build after the package clause", "package p\n\n//go:build a\n", ""},
+	{"go:build with a space", "// go:build a\n\npackage p\n", ""},
+	{"+build without blank line", "// +build a\npackage p\n", ""},
+	{"+build in the doc comment", "// +build a\n\n// Package p.\n// +build b\npackage p\n", "a"},
+	{"+build after a block comment", "/* License */\n\n// +build a\n\npackage p\n", ""},
+	{"+build without space", "//+build a\n\npackage p\n", "a"},
+	{"malformed +build term", "// +build a\n// +build b!\n\npackage p\n", "a && ignore"},
+	{"Windows line ends", "//go:build a\r\n\r\npackage p\r\n", "a"},
+	{"byte order mark", "\ufeff//go:build a\n\npackage p\n", "a"},
+}
+
 func TestLineConstraintPosition(t *testing.T) {
-	tests := []struct{ name, src, want string }{
-		{"go:build after a license comment", "// License\n\n//go:build a\n\npackage p\n", "a"},
-		{"go:build without blank line", "//go:build a\npackage p\n", "a"},
-		{"go:build after a block comment", "/* License\n*/\n//go:build a\n\npackage p\n", "a"},
-		{"go:build in a block comment", "/*\n//go:build a\n*/\n\npackage p\n", ""},
-		{"go:build after the package clause", "package p\n\n//go:build a\n", ""},
-		{"go:build with a space", "// go:build a\n\npackage p\n", ""},
-		{"+build without blank line", "// +build a\npackage p\n", ""},
-		{"+build in the doc comment", "// +build a\n\n// Package p.\n// +build b\npackage p\n", "a"},
-		{"+build after a block comment", "/* License */\n\n// +build a\n\npackage p\n", ""},
-		{"+build without space", "//+build a\n\npackage p\n", "a"},
-		{"malformed +build term", "// +build a\n// +build b!\n\npackage p\n", "a && ignore"},
-		{"Windows line ends", "//go:build a\r\n\r\npackage p\r\n", "a"},
-		{"byte order mark", "\ufeff//go:build a\n\npackage p\n", "a"},
-	}
-	for _, tt := range tests {
+	for _, tt := range positionFixtures {
 		h, err := parseHeader([]byte(tt.src))
 		if err != nil {
 			t.Errorf("%s: %v", tt.name, err)
@@ -207,25 +214,26 @@ func TestLineConstraintPosition(t *testing.T) {
 	}
 }
 
+var suffixFixtures = []struct{ base, goos, goarch string }{
+	{"a.go", "", ""},
+	{"linux.go", "", ""}, // nothing before it
+	{"amd64.go", "", ""},
+	{"linux_amd64.go", "", "amd64"},
+	{"_linux.go", "linux", ""},
+	{"a_unix.go", "", ""},
+	{"a_foo.go", "", ""},
+	{"a_linux_foo.go", "", ""},
+	{"a_foo_linux.go", "linux", ""},
+	{"a_amd64_linux.go", "linux", ""}, // wrong order, only the last counts
+	{"a_linux_arm64.go", "linux", "arm64"},
+	{"a_linux.pb.go", "linux", ""}, // up to the first dot
+	{"a.pb_linux.go", "", ""},
+	{"a_linux_test.pb.go", "linux", ""},
+	{"a_Linux.go", "", ""},
+}
+
 func TestSuffixes(t *testing.T) {
-	tests := []struct{ base, goos, goarch string }{
-		{"a.go", "", ""},
-		{"linux.go", "", ""}, // nothing before it
-		{"amd64.go", "", ""},
-		{"linux_amd64.go", "", "amd64"},
-		{"_linux.go", "linux", ""},
-		{"a_unix.go", "", ""},
-		{"a_foo.go", "", ""},
-		{"a_linux_foo.go", "", ""},
-		{"a_foo_linux.go", "linux", ""},
-		{"a_amd64_linux.go", "linux", ""}, // wrong order, only the last counts
-		{"a_linux_arm64.go", "linux", "arm64"},
-		{"a_linux.pb.go", "linux", ""}, // up to the first dot
-		{"a.pb_linux.go", "", ""},
-		{"a_linux_test.pb.go", "linux", ""},
-		{"a_Linux.go", "", ""},
-	}
-	for _, tt := range tests {
+	for _, tt := range suffixFixtures {
 		if goos, goarch := suffixes(tt.base); goos != tt.goos || goarch != tt.goarch {
 			t.Errorf("suffixes(%q) = %q, %q, want %q, %q", tt.base, goos, goarch, tt.goos, tt.goarch)
 		}

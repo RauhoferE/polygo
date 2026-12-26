@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/RauhoferE/polygo/internal/logic"
 	"github.com/RauhoferE/polygo/internal/model"
 )
 
@@ -72,6 +73,24 @@ func (c config) tags(t *testing.T) func(string) bool {
 	return func(tag string) bool { return slices.Contains(known, tag) }
 }
 
+// formula returns the formula that only holds in this configuration.
+func (c config) formula(table *Table, satisfied func(string) bool) logic.BDD {
+	m := table.Logic
+	this := m.True()
+	for _, name := range table.Registry.Names() {
+		on := satisfied(name)
+		if KindOf(name) == GOOSTag { // where satisfied also accepts related systems
+			on = name == c.goos
+		}
+		v := m.Var(name)
+		if !on {
+			v = m.Not(v)
+		}
+		this = m.And(this, v)
+	}
+	return this
+}
+
 // listFiles returns the files `go list` would build in the packages matching
 // the patterns.
 func listFiles(t *testing.T, c config, dir string, patterns ...string) []string {
@@ -96,13 +115,21 @@ func listFiles(t *testing.T, c config, dir string, patterns ...string) []string 
 	return names
 }
 
-// checkGoList compares the files whose constraints are satisfied with go list.
+// checkGoList compares the files whose constraints are satisfied with go list. The
+// presence conditions have to give the same answers.
 func checkGoList(t *testing.T, c config, dir string, files []File, want []string) {
 	t.Helper()
 	satisfied := c.tags(t)
+	table := newTable(t, files)
+	this := c.formula(table, satisfied)
 	var got []string
-	for _, f := range files {
-		if expr := f.Constraint(); expr == nil || expr.Eval(satisfied) {
+	for _, f := range table.Files {
+		expr := f.Constraint()
+		built := expr == nil || expr.Eval(satisfied)
+		if table.Logic.Satisfiable(table.Logic.And(f.PC, this)) != built {
+			t.Errorf("%s: the constraint %v is %v, the PC is not", f.Path, expr, built)
+		}
+		if built {
 			got = append(got, filepath.Join(dir, filepath.FromSlash(f.Path)))
 		}
 	}
