@@ -11,9 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"golang.org/x/tools/go/packages"
-	"golang.org/x/tools/go/ssa"
-
 	"github.com/RauhoferE/polygo/internal/constraints"
 	"github.com/RauhoferE/polygo/internal/logic"
 	"github.com/RauhoferE/polygo/internal/model"
@@ -64,25 +61,6 @@ func own(l *Loaded) []string {
 		}
 	}
 	return paths
-}
-
-// buildSSA builds all functions of the packages, which panics if type information is
-// missing. Failed packages are only declared.
-func buildSSA(t *testing.T, l *Loaded) *ssa.Program {
-	t.Helper()
-	prog := ssa.NewProgram(l.Packages[0].Fset, ssa.InstantiateGenerics)
-	created := map[*packages.Package]bool{}
-	for _, p := range l.Packages {
-		prog.CreatePackage(p.Types, p.Syntax, p.TypesInfo, true)
-		created[p] = true
-	}
-	packages.Visit(l.Packages, nil, func(p *packages.Package) {
-		if !created[p] {
-			prog.CreatePackage(p.Types, nil, nil, true)
-		}
-	})
-	prog.Build()
-	return prog
 }
 
 // environment has packages that fail because of the environment, and others that import
@@ -159,7 +137,7 @@ func TestEnvironment(t *testing.T) {
 	}
 
 	// The rest can be analysed, up to the calls of failed packages.
-	prog := buildSSA(t, l)
+	prog := buildSSA(l)
 	for _, p := range l.Packages {
 		if p.PkgPath == app+"/cmd" {
 			if main := prog.Package(p.Types).Func("main"); main == nil || len(main.Blocks) == 0 {
@@ -178,7 +156,7 @@ func TestCgo(t *testing.T) {
 	if got, want := own(l), []string{"cgo", "usecgo"}; !slices.Equal(got, want) || len(l.Failures) > 0 {
 		t.Errorf("loaded %v, want %v, failures %v", got, want, l.Failures)
 	}
-	buildSSA(t, l)
+	buildSSA(l)
 }
 
 // TestOther has failures that are not caused by the environment.

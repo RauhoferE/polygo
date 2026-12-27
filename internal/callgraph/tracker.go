@@ -38,6 +38,18 @@ func NewTracker(t *constraints.Table, mods []model.Module, files []constraints.P
 	return tr
 }
 
+// Conditional returns the absolute names of the files that only some of the valid
+// configurations build.
+func (tr *Tracker) Conditional() map[string]bool {
+	names := map[string]bool{}
+	for _, f := range tr.files {
+		if f.Status == constraints.Conditional {
+			names[f.name] = true
+		}
+	}
+	return names
+}
+
 // Packages returns the paths of the packages that have files in a configuration, sorted.
 // These are the ones to load.
 func (tr *Tracker) Packages(config logic.Model) []string {

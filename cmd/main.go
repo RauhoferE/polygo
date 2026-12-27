@@ -101,12 +101,22 @@ func main() {
 			fmt.Fprintf(os.Stderr, "loading sample %d of %d\n", n, len(samples))
 			loaded, err := callgraph.Load(ctx, mods[0].Dir, s.Vector, tracker.Packages(s.Config))
 			tracker.Add(s.Config, loaded, err)
-			switch {
-			case !*verbose:
-			case err != nil:
-				fmt.Printf("  sample %d: not loaded: %v\n", n, err)
-			default:
+			if err != nil {
+				if *verbose {
+					fmt.Printf("  sample %d: not loaded: %v\n", n, err)
+				}
+				continue
+			}
+			graph := callgraph.Build(loaded, tracker.Conditional()) // to be exported here (FR14), as only one fits in memory
+			if *verbose {
 				fmt.Printf("  sample %d: loaded packages: %d, failed: %d\n", n, len(loaded.Packages), len(loaded.Failed))
+				if graph != nil {
+					edges := 0
+					for _, node := range graph.Calls.Nodes {
+						edges += len(node.Out)
+					}
+					fmt.Printf("  sample %d: call graph: %d functions, %d edges\n", n, len(graph.Calls.Nodes), edges)
+				}
 			}
 		}
 	}
