@@ -38,6 +38,9 @@ type Loaded struct {
 	// possible. Others may import them. Sorted by path.
 	Failed   []*packages.Package
 	Failures []model.LoadFailure // for each of Failed
+	// Cycle says that all packages count as failed because of an import cycle. It can be
+	// in the standard library, caused by any of the tags.
+	Cycle bool
 }
 
 // ErrNoGccgo is returned for configurations that need gccgo if it is not installed.
@@ -85,6 +88,7 @@ func Load(ctx context.Context, dir string, v model.BuildVector, paths []string) 
 	})
 	c := classifier{failures: map[string]*model.LoadFailure{}, tainted: map[string]*model.LoadFailure{}}
 	cycle := hasImportCycle(all)
+	loaded.Cycle = cycle
 	for _, p := range all {
 		if cycle {
 			c.failures[p.PkgPath] = cycleFailure(p)

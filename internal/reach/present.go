@@ -69,7 +69,9 @@ func newLocator(t *constraints.Table, mods []model.Module) *locator {
 		l.dirs[m.Path] = m.Dir
 	}
 	for _, f := range t.Files {
-		l.files[f.Package] = append(l.files[f.Package], f)
+		if f.Status != constraints.Mixed { // in no build that succeeds
+			l.files[f.Package] = append(l.files[f.Package], f)
+		}
 	}
 	return l
 }

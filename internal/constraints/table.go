@@ -16,6 +16,7 @@ const (
 	Conditional   Status = iota // in some
 	Unconditional               // in all
 	Dead                        // in none
+	Mixed                       // only together with files of another package, which is an error
 )
 
 // Presence is a file with its presence condition: the formula that holds in exactly
@@ -73,6 +74,12 @@ func NewTable(files []File) (*Table, error) {
 // Restrict sets Φ, the condition of the valid configurations, and the status of all
 // files under it. A file is dead if Φ ∧ PC is unsatisfiable, and unconditional if
 // Φ ∧ ¬PC is.
+//
+// It is mixed if every configuration that builds it also builds files with different
+// package names in its directory, which the go command rejects. Typical are generators
+// in package main, with the constraint ignore, next to a library. Files of the library
+// that need ignore, too, are then also mixed. If the directory cannot be built in any
+// configuration, its files keep their status, so that this is reported as a failure.
 func (t *Table) Restrict(valid logic.BDD) {
 	t.Valid = valid
 	known := map[logic.BDD]Status{} // many files have the same PC
@@ -89,6 +96,31 @@ func (t *Table) Restrict(valid logic.BDD) {
 			known[f.PC] = status
 		}
 		f.Status = status
+	}
+	t.markMixed()
+}
+
+func (t *Table) markMixed() {
+	m := t.Logic
+	names := map[string]map[string]logic.BDD{} // package path → package name → where such a file is built
+	for _, f := range t.Files {
+		if names[f.Package] == nil {
+			names[f.Package] = map[string]logic.BDD{}
+		}
+		names[f.Package][f.Name] = m.Or(names[f.Package][f.Name], f.PC) // the zero value is False
+	}
+	single := map[string]logic.BDD{} // package path → where exactly one name is built
+	for path, built := range names {
+		if len(built) > 1 {
+			single[path] = m.ExactlyOne(slices.Collect(maps.Values(built))...)
+		}
+	}
+	for i := range t.Files {
+		f := &t.Files[i]
+		ok, several := single[f.Package]
+		if several && f.Status != Dead && t.possible(ok) && !t.possible(m.And(f.PC, ok)) {
+			f.Status = Mixed
+		}
 	}
 }
 

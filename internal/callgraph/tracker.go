@@ -12,9 +12,10 @@ import (
 
 // Tracker records in which samples each file was loaded successfully.
 type Tracker struct {
-	registry *logic.Registry
-	files    []trackedFile
-	samples  int
+	table   *constraints.Table
+	files   []trackedFile
+	builds  []FailedBuild
+	samples int
 }
 
 type trackedFile struct {
@@ -30,7 +31,7 @@ func NewTracker(t *constraints.Table, mods []model.Module, files []constraints.P
 	for _, m := range mods {
 		dirs[m.Path] = m.Dir
 	}
-	tr := &Tracker{registry: t.Registry}
+	tr := &Tracker{table: t}
 	for _, f := range files {
 		name := filepath.Join(dirs[f.Module], filepath.FromSlash(f.Path))
 		tr.files = append(tr.files, trackedFile{Presence: f, name: name})
@@ -55,12 +56,22 @@ func (tr *Tracker) Conditional() map[string]bool {
 func (tr *Tracker) Packages(config logic.Model) []string {
 	var paths []string
 	for _, f := range tr.files {
-		if tr.registry.Eval(f.Constraint(), config) {
+		if tr.table.Registry.Eval(f.Constraint(), config) {
 			paths = append(paths, f.Package)
 		}
 	}
 	slices.Sort(paths)
 	return slices.Compact(paths)
+}
+
+// Skip records why files are not in any sample.
+func (tr *Tracker) Skip(files []constraints.Presence, kind model.FailureKind, message string) {
+	for i := range tr.files {
+		f := &tr.files[i]
+		if slices.ContainsFunc(files, func(s constraints.Presence) bool { return s.Module == f.Module && s.Path == f.Path }) {
+			f.reasons = append(f.reasons, model.LoadFailure{Package: f.Package, Kind: kind, Message: message})
+		}
+	}
 }
 
 // Add records the result of Load for the next sample. If err is not nil, nothing was
@@ -84,12 +95,13 @@ func (tr *Tracker) Add(config logic.Model, l *Loaded, err error) {
 	for _, f := range l.Failures {
 		failures[f.Package] = f
 	}
+	recorded := map[string]bool{}
 	for i := range tr.files {
 		f := &tr.files[i]
 		switch {
 		case loaded[f.name]:
 			f.loaded = append(f.loaded, tr.samples)
-		case tr.registry.Eval(f.Constraint(), config):
+		case tr.table.Registry.Eval(f.Constraint(), config):
 			reason, ok := failures[f.Package]
 			if !ok {
 				reason = missing
@@ -97,6 +109,10 @@ func (tr *Tracker) Add(config logic.Model, l *Loaded, err error) {
 			}
 			if !slices.Contains(f.reasons, reason) {
 				f.reasons = append(f.reasons, reason)
+			}
+			if !recorded[f.Package] {
+				recorded[f.Package] = true
+				tr.builds = append(tr.builds, tr.failedBuild(config, l, reason, ok && !l.Cycle))
 			}
 		}
 	}

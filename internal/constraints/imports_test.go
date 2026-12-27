@@ -260,3 +260,54 @@ func checkBuilds(t *testing.T, table *Table, mods []model.Module, c *Closure, di
 		}
 	}
 }
+
+// TestMixed has directories with several package names.
+func TestMixed(t *testing.T) {
+	file := func(pkg, name, src string) File {
+		f := filesWith(t, "foo")[0]
+		if src == "" {
+			f.Line = nil
+		} else {
+			f.Line = filesWith(t, src)[0].Line
+		}
+		f.Module, f.Package, f.Path, f.Name = "m", pkg, pkg+"/"+name+".go", name
+		return f
+	}
+	gen := file("m/lib", "main", "ignore")
+	gen.Imports = []string{"example.com/tool"}
+	files := []File{
+		file("m/lib", "lib", ""), gen, file("m/lib", "other", "linux"),
+		file("m/only", "only", "linux"), file("m/only", "main", "ignore"), // on windows it is alone
+		file("m/either", "a", "foo"), file("m/either", "b", "!foo"),
+		file("m/both", "a", ""), file("m/both", "b", ""), // cannot be built at all
+		file("m/dead", "lib", ""), file("m/dead", "main", "linux && windows"),
+		file("m/cond", "lib", "linux"), file("m/cond", "main", "linux && ignore"),
+		file("m/types", "lib", ""), file("m/types", "main", "ignore"), file("m/types", "lib", "ignore && linux"),
+		file("m/types2", "lib", "linux"), file("m/types2", "main", "ignore"), file("m/types2", "lib", "ignore && linux"),
+		file("m/alone", "lib", ""), file("m/alone", "lib", "ignore"), // no generator
+	}
+	table := restricted(t, files)
+	want := []Status{
+		Unconditional, Mixed, Mixed,
+		Conditional, Conditional,
+		Conditional, Conditional,
+		Unconditional, Unconditional,
+		Unconditional, Dead,
+		Conditional, Mixed,
+		Unconditional, Mixed, Mixed,
+		Conditional, Conditional, Mixed,
+		Unconditional, Conditional,
+	}
+	for i, f := range table.Files {
+		if f.Status != want[i] {
+			t.Errorf("%s: status %d, want %d", f.Path, f.Status, want[i])
+		}
+	}
+
+	// A generator is not a program of the module, and what it imports is not needed.
+	table = restricted(t, files[:2])
+	c := NewImportGraph(table).Closure("m")
+	if !c.Library || !slices.Equal(c.Packages(), []string{"m/lib"}) || len(c.Files(table, Mixed)) > 0 {
+		t.Errorf("library %t, packages %v, want only m/lib", c.Library, c.Packages())
+	}
+}

@@ -2,6 +2,7 @@ package callgraph
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -436,13 +437,17 @@ func TestFirstLine(t *testing.T) {
 
 // TestSecondPass has files that are only in samples that fail because of other files.
 func TestSecondPass(t *testing.T) {
+	const arm64 = "//go:build linux && !android && arm64\n\npackage "
 	dir := writeModule(t, map[string]string{
-		"p/a.go":     "//go:build gccgo\n\npackage p\n",
-		"p/arm64.go": "//go:build linux && arm64\n\npackage p\n", // with a.go
-		"p/b.go":     "//go:build ignore\n\npackage p\n",
-		"p/bsd.go":   "//go:build openbsd\n\npackage p\n\nimport _ \"net\"\n", // with b.go
+		"p/gccgo.go": "//go:build gccgo\n\npackage p\n",
+		"p/a.go":     "//go:build ignore\n\npackage p\n",
+		"p/bsd.go":   "//go:build openbsd\n\npackage p\n\nimport _ \"net\"\n", // with a.go
 		"p/p.go":     "package p\n",
+		"c/arm64.go": arm64 + "c\n", // with cgo.go
+		"c/cgo.go":   arm64 + "c\n\nimport \"C\"\n",
+		"g/gen.go":   "//go:build linux && !android && arm64 && !foo\n\npackage g\n\n//go:generate stringer\n\nvar _ = missing\n",
 	})
+	t.Setenv("CC", filepath.Join(dir, "no-compiler"))
 	t.Setenv("GCCGO", filepath.Join(dir, "no-gccgo"))
 	mods := []model.Module{{Path: app, Dir: dir, Main: true}}
 	found, warnings, err := constraints.Extract(mods)
@@ -470,19 +475,112 @@ func TestSecondPass(t *testing.T) {
 		}
 		return open
 	}
-	first, err := sampling.Cover(table, table.With(constraints.Conditional))
+	first, err := sampling.Cover(table, table.With(constraints.Conditional), HasGccgo())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := pass(first.Samples), []string{"a.go", "arm64.go", "b.go", "bsd.go", "p.go"}; !slices.Equal(got, want) {
+	for _, s := range first.Samples {
+		if s.Vector.Compiler != "gc" {
+			t.Errorf("sample %s, but there is no gccgo", s.Vector)
+		}
+	}
+	tr.Skip(first.Uncovered, model.FailureCompiler, ErrNoGccgo.Error())
+	if got, want := pass(first.Samples), []string{"arm64.go", "cgo.go", "gen.go", "a.go", "bsd.go", "gccgo.go"}; !slices.Equal(got, want) {
 		t.Fatalf("after the first pass %v are open, want %v", got, want)
 	}
-	second, err := sampling.Retry(table, tr.Open(), first.Samples, HasGccgo())
+	second, err := sampling.Retry(table, tr.Open(), tr.Failed(), HasGccgo())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := pass(second), []string{"a.go", "b.go"}; !slices.Equal(got, want) {
+	// Nothing is tried again for cgo.go and gen.go.
+	var vectors []string
+	for _, s := range second {
+		vectors = append(vectors, fmt.Sprintf("%s/%s cgo=%t %v", s.Vector.GOOS, s.Vector.GOARCH, s.Vector.CGO, s.Vector.Tags))
+	}
+	if want := []string{"linux/arm64 cgo=false []", "openbsd/amd64 cgo=false []"}; !slices.Equal(vectors, want) {
+		t.Errorf("second pass %v, want %v", vectors, want)
+	}
+	if got, want := pass(second), []string{"cgo.go", "gen.go", "a.go", "gccgo.go"}; !slices.Equal(got, want) {
 		t.Errorf("after the second pass %v are open, want %v", got, want)
+	}
+	for _, f := range tr.NotAnalysed() {
+		want := map[string]model.FailureKind{
+			"cgo.go": model.FailureCgo, "gen.go": model.FailureGenerate, "gccgo.go": model.FailureCompiler, "a.go": model.FailureOther,
+		}[filepath.Base(f.Path)]
+		if len(f.Reasons) == 0 || f.Reasons[0].Kind != want {
+			t.Errorf("%s: reasons %v, want %s", f.Path, f.Reasons, want)
+		}
+	}
+}
+
+// TestFailedBuild checks in which other configurations a package counts as failed.
+func TestFailedBuild(t *testing.T) {
+	dir := writeModule(t, map[string]string{
+		"broken/b.go":  "package broken\n\nimport \"example.com/app/dep\"\n\nvar _ = dep.X\n",
+		"broken/t.go":  "//go:build own\n\npackage broken\n",
+		"dep/d.go":     "package dep\n",
+		"dep/x.go":     "//go:build dep\n\npackage dep\n\nvar X int\n",
+		"gen/g.go":     "package gen\n\n//go:generate stringer\n\nvar _ = missing\n",
+		"gen/t.go":     "//go:build own\n\npackage gen\n",
+		"cgo/c.go":     "package cgo\n\nimport \"C\"\n",
+		"other/tag.go": "//go:build other\n\npackage other\n",
+	})
+	t.Setenv("CC", filepath.Join(dir, "no-compiler"))
+	mods := []model.Module{{Path: app, Dir: dir, Main: true}}
+	found, _, err := constraints.Extract(mods)
+	if err != nil {
+		t.Fatal(err)
+	}
+	table, err := constraints.NewTable(found)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := NewTracker(table, mods, table.Files)
+	v := model.BuildVector{GOOS: "linux", GOARCH: "amd64", CGO: true, Compiler: "gc"}
+	config := logic.Model{"linux", "amd64", "cgo", "gc"}
+	l, err := Load(t.Context(), dir, v, tr.Packages(config))
+	tr.Add(config, l, err)
+
+	// Without a known reason, the whole sample counts.
+	whole := NewTracker(table, mods, table.Files)
+	whole.Add(config, nil, errors.New("test"))
+
+	for _, tt := range []struct {
+		config logic.Model
+		want   []string // the packages that fail again
+		whole  bool
+	}{
+		{config, []string{"broken", "cgo", "gen"}, true},
+		{logic.Model{"linux", "amd64", "cgo", "gc", "amd64.v2"}, []string{"broken", "cgo", "gen"}, true},
+		{logic.Model{"linux", "amd64", "cgo", "gc", "other"}, []string{"broken", "cgo", "gen"}, false},
+		{logic.Model{"linux", "amd64", "cgo", "gc", "own"}, []string{"cgo"}, false},
+		{logic.Model{"linux", "amd64", "cgo", "gc", "dep"}, []string{"cgo", "gen"}, false}, // broken can use dep.X
+		{logic.Model{"linux", "arm64", "cgo", "gc"}, []string{"gen"}, false},
+		{logic.Model{"linux", "amd64", "gc"}, []string{"gen"}, false},
+	} {
+		in := func(f logic.BDD) bool {
+			for _, name := range table.Registry.Names() {
+				v := table.Logic.Var(name)
+				if !slices.Contains(tt.config, name) {
+					v = table.Logic.Not(v)
+				}
+				f = table.Logic.And(f, v)
+			}
+			return table.Logic.Satisfiable(f)
+		}
+		var got []string
+		for path, failed := range tr.Failed() {
+			if in(failed) {
+				got = append(got, strings.TrimPrefix(path, app+"/"))
+			}
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, tt.want) {
+			t.Errorf("%v: %v fail, want %v", tt.config, got, tt.want)
+		}
+		if got := in(whole.Failed()[app+"/dep"]); got != tt.whole {
+			t.Errorf("%v: failure of the whole sample applies: %t, want %t", tt.config, got, tt.whole)
+		}
 	}
 }
 

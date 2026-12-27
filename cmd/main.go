@@ -63,11 +63,15 @@ func main() {
 	table.Restrict(constraints.Toolchain(table.Logic, table.Registry, ports))
 	fmt.Printf("toolchain rules: %d platforms, %d BDD nodes\n", len(ports), table.Logic.Size(table.Valid))
 	dead := table.With(constraints.Dead)
-	fmt.Printf("go files: %d, unconditional: %d, conditional: %d, dead: %d\n", len(files),
-		len(table.With(constraints.Unconditional)), len(table.With(constraints.Conditional)), len(dead))
+	mixed := table.With(constraints.Mixed)
+	fmt.Printf("go files: %d, unconditional: %d, conditional: %d, dead: %d, only in builds that mix packages: %d\n", len(files),
+		len(table.With(constraints.Unconditional)), len(table.With(constraints.Conditional)), len(dead), len(mixed))
 	if *verbose {
 		for _, f := range dead {
 			fmt.Printf("  dead: %s/%s: %s\n", f.Module, f.Path, f.Constraint())
+		}
+		for _, f := range mixed {
+			fmt.Printf("  mixed: %s/%s (package %s): %s\n", f.Module, f.Path, f.Name, f.Constraint())
 		}
 	}
 	closure := constraints.NewImportGraph(table).Closure(mods[0].Path) // the main module is first
@@ -81,7 +85,8 @@ func main() {
 		}
 	}
 	conditional := closure.Files(table, constraints.Conditional)
-	coverage, err := sampling.Cover(table, conditional)
+	gccgo := callgraph.HasGccgo()
+	coverage, err := sampling.Cover(table, conditional, gccgo)
 	if err != nil {
 		fatal(err)
 	}
@@ -94,6 +99,8 @@ func main() {
 	}
 	analysable := append(closure.Files(table, constraints.Unconditional), conditional...)
 	tracker := callgraph.NewTracker(table, mods, analysable)
+	// Of the files that are not dead, only those that need gccgo can be uncovered.
+	tracker.Skip(coverage.Uncovered, model.FailureCompiler, callgraph.ErrNoGccgo.Error())
 	samples := coverage.Samples // of both passes, with the numbers the tracker uses
 	load := func(from int) {
 		for i, s := range samples[from:] {
@@ -122,7 +129,7 @@ func main() {
 	}
 	load(0)
 	if open := tracker.Open(); len(open) > 0 {
-		retry, err := sampling.Retry(table, open, samples, callgraph.HasGccgo())
+		retry, err := sampling.Retry(table, open, tracker.Failed(), gccgo)
 		if err != nil {
 			fatal(err)
 		}

@@ -19,7 +19,7 @@ type Sample struct {
 type Coverage struct {
 	Samples   []Sample
 	Covered   int                    // files in at least one sample
-	Uncovered []constraints.Presence // the others, which are only dead files
+	Uncovered []constraints.Presence // the others: dead files, and those that need gccgo if it is not available
 }
 
 // Cover computes samples such that every one of files that is not dead is built in at
@@ -29,13 +29,17 @@ type Coverage struct {
 // It is greedy: a sample starts with the first file that is not covered yet and takes in
 // every further one that is compatible with those it already has. Only gccgo and the tag
 // ignore are kept apart from files that do not need them. The result depends only
-// on the table and the order of files.
+// on the parameters, including the order of files.
+//
+// Without gccgo, that is, if it is not installed, there are no samples with it: they
+// would fail as a whole. This does not change Φ, the configurations are still valid.
 //
 // A file counts as built if its presence condition holds. The package it is in can still
 // be one that this configuration does not import.
-func Cover(t *constraints.Table, files []constraints.Presence) (Coverage, error) {
+func Cover(t *constraints.Table, files []constraints.Presence, gccgo bool) (Coverage, error) {
 	m := t.Logic
-	open := conditions(t, files, t.Valid)
+	valid := available(t, gccgo)
+	open := conditions(t, files, valid, nil)
 	if len(open) == 0 {
 		open = []logic.BDD{m.True()}
 	}
@@ -45,7 +49,7 @@ func Cover(t *constraints.Table, files []constraints.Presence) (Coverage, error)
 	if slices.Contains(t.UserTags(), "ignore") {
 		early = append(early, m.Not(m.Var("ignore")))
 	}
-	samples, err := greedy(t, files, open, t.Valid, early)
+	samples, err := greedy(t, files, open, valid, early)
 	if err != nil {
 		return Coverage{}, err
 	}
@@ -61,22 +65,24 @@ func Cover(t *constraints.Table, files []constraints.Presence) (Coverage, error)
 	return c, nil
 }
 
-// Retry computes samples for a second attempt at files that could not be loaded in any of
-// the samples in done. As those combine as many files as possible, a file can end up in a
+// Retry computes samples for a second attempt at files that could not be loaded in any
+// sample of Cover. As those combine as many files as possible, a file can end up in a
 // sample that fails because of what another file needs.
 //
-// The new samples are as plain as possible: beyond what the first file of a sample needs,
-// they have no user tags, no cgo and the platform linux/amd64. This takes more samples
-// than Cover for the same files. The tag ignore is never set, as the standard library
-// cannot be built with it, and gccgo is only used if the parameter says that it is
-// available. Files that need one of them anyway are left out, and so are samples that are
-// already in done.
-func Retry(t *constraints.Table, files []constraints.Presence, done []Sample, gccgo bool) ([]Sample, error) {
+// failed has, by package path, the configurations in which a package is known to fail. A
+// file is only tried again in others, or not at all if there are none.
+//
+// Like those of Cover, the samples are valid configurations. In addition, they are as
+// plain as Φ allows: beyond what the first file of a sample needs, they have no user
+// tags, no cgo and the platform linux/amd64. This takes more samples than Cover for the
+// same files. There is meant to be one retry only: what fails again is not analysed.
+//
+// The tag ignore is never set, so files that need it are left out. That they are not part
+// of a normal build is an assumption about valid configurations. TODO(FR9): exclude them
+// from Φ with an assumption flag instead, so that they do not count as not analysed.
+func Retry(t *constraints.Table, files []constraints.Presence, failed map[string]logic.BDD, gccgo bool) ([]Sample, error) {
 	m := t.Logic
-	valid := t.Valid
-	if !gccgo {
-		valid = m.And(valid, m.Var("gc"))
-	}
+	valid := available(t, gccgo)
 	early := []logic.BDD{m.Var("gc")}
 	for _, tag := range t.UserTags() {
 		if tag == "ignore" {
@@ -86,24 +92,35 @@ func Retry(t *constraints.Table, files []constraints.Presence, done []Sample, gc
 	}
 	early = append(early, m.Not(m.Var("cgo")))
 	early = append(early, platforms(m)...)
-	samples, err := greedy(t, files, conditions(t, files, valid), valid, early)
-	return slices.DeleteFunc(samples, func(s Sample) bool {
-		return slices.ContainsFunc(done, func(d Sample) bool { return slices.Equal(d.Config, s.Config) })
-	}), err
+	return greedy(t, files, conditions(t, files, valid, failed), valid, early)
 }
 
-// conditions returns the PCs of the files that can be built under valid, without
-// duplicates and in the order of files.
-func conditions(t *constraints.Table, files []constraints.Presence, valid logic.BDD) []logic.BDD {
-	var pcs []logic.BDD
+// available returns the valid configurations whose compiler is installed.
+func available(t *constraints.Table, gccgo bool) logic.BDD {
+	if gccgo {
+		return t.Valid
+	}
+	return t.Logic.And(t.Valid, t.Logic.Var("gc"))
+}
+
+// conditions returns what has to hold for each file: its PC, and that its package is not
+// known to fail. Those that are impossible under valid are left out, and so are
+// duplicates. They are in the order of files.
+func conditions(t *constraints.Table, files []constraints.Presence, valid logic.BDD, failed map[string]logic.BDD) []logic.BDD {
+	m := t.Logic
+	var conditions []logic.BDD
 	seen := map[logic.BDD]bool{}
 	for _, f := range files {
-		if !seen[f.PC] && t.Logic.Satisfiable(t.Logic.And(valid, f.PC)) {
-			pcs = append(pcs, f.PC)
+		condition := f.PC
+		if known, ok := failed[f.Package]; ok {
+			condition = m.And(condition, m.Not(known))
 		}
-		seen[f.PC] = true
+		if !seen[condition] && m.Satisfiable(m.And(valid, condition)) {
+			conditions = append(conditions, condition)
+		}
+		seen[condition] = true
 	}
-	return pcs
+	return conditions
 }
 
 // platforms returns what to prefer, in this order, to get the platform that is easiest to
@@ -112,8 +129,8 @@ func platforms(m *logic.Manager) []logic.BDD {
 	return m.Vars("linux", "darwin", "amd64") // darwin rather than ios
 }
 
-// greedy computes samples under valid until each of the PCs in open holds in one of them.
-// Each has to be possible under valid. The choices in early are made after the first PC of
+// greedy computes samples under valid until each condition in open holds in one of them.
+// Each has to be possible under valid. The choices in early are made after the first one of
 // a sample and before the others, as far as they are possible.
 func greedy(t *constraints.Table, files []constraints.Presence, open []logic.BDD, valid logic.BDD, early []logic.BDD) ([]Sample, error) {
 	m := t.Logic
@@ -129,14 +146,14 @@ func greedy(t *constraints.Table, files []constraints.Presence, open []logic.BDD
 			sample = both
 			return true
 		}
-		add(open[0]) // always possible, as the file is not dead
+		add(open[0]) // always possible
 		for _, choice := range early {
 			add(choice)
 		}
 		var rest []logic.BDD
-		for _, pc := range open {
-			if !add(pc) {
-				rest = append(rest, pc)
+		for _, condition := range open {
+			if !add(condition) {
+				rest = append(rest, condition)
 			}
 		}
 		open = rest

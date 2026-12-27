@@ -30,6 +30,9 @@ type ImportGraph struct {
 func NewImportGraph(t *Table) *ImportGraph {
 	g := &ImportGraph{table: t, module: map[Package]string{}, Imports: map[Package]map[string]logic.BDD{}}
 	for _, f := range t.Files {
+		if f.Status == Mixed {
+			continue
+		}
 		p := f.node()
 		g.module[p] = f.Module
 		imports := g.Imports[p]
@@ -79,11 +82,11 @@ func (c *Closure) Packages() []string { return slices.Sorted(maps.Keys(c.package
 func (g *ImportGraph) Closure(module string) *Closure {
 	c := &Closure{packages: map[string]bool{}, nodes: map[Package]bool{}}
 	var todo []Package
-	// The first round looks for package main files in your module that aren’t dead. If it finds any, the loop stops.
+	// The first round looks for package main files in your module that aren’t dead or mixed. If it finds any, the loop stops.
 	// Otherwise the module is a library, so the second round takes all its other packages and sets Library to true.
 	for _, main := range []bool{true, false} {
 		for _, f := range g.table.Files {
-			if p := f.node(); f.Module == module && p.Main == main && f.Status != Dead {
+			if p := f.node(); f.Module == module && p.Main == main && f.Status != Dead && f.Status != Mixed {
 				todo = append(todo, p)
 			}
 		}

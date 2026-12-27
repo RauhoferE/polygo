@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/build/constraint"
 	"io"
 	"os"
 	"os/exec"
@@ -14,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/RauhoferE/polygo/internal/constraints"
+	"github.com/RauhoferE/polygo/internal/logic"
 	"github.com/RauhoferE/polygo/internal/model"
 )
 
@@ -53,7 +55,7 @@ func load(t *testing.T, files map[string]string) (dir string, table *constraints
 
 func cover(t *testing.T, table *constraints.Table) Coverage {
 	t.Helper()
-	c, err := Cover(table, table.With(constraints.Conditional))
+	c, err := Cover(table, table.With(constraints.Conditional), true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,12 +112,28 @@ func TestCover(t *testing.T) {
 // TestCoverDead passes a dead file, which cannot be covered.
 func TestCoverDead(t *testing.T) {
 	_, table := load(t, map[string]string{"a.go": "linux && windows", "b_linux.go": ""})
-	c, err := Cover(table, table.Files)
+	c, err := Cover(table, table.Files, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(c.Samples) != 1 || c.Covered != 1 || !slices.Equal(names(c.Uncovered), []string{"a.go"}) {
 		t.Errorf("%d samples, %d covered, uncovered %v", len(c.Samples), c.Covered, names(c.Uncovered))
+	}
+}
+
+// TestCoverWithoutGccgo has a file that needs gccgo, which is not installed.
+func TestCoverWithoutGccgo(t *testing.T) {
+	_, table := load(t, map[string]string{"a.go": "gccgo", "b.go": "gccgo || foo", "c_linux.go": ""})
+	valid := table.Valid
+	c, err := Cover(table, table.Files, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Samples) != 1 || c.Samples[0].Vector.Compiler != "gc" || !slices.Equal(names(c.Samples[0].Files), []string{"b.go", "c_linux.go"}) {
+		t.Errorf("samples %v", c.Samples)
+	}
+	if !slices.Equal(names(c.Uncovered), []string{"a.go"}) || c.Uncovered[0].Status != constraints.Conditional || table.Valid != valid {
+		t.Errorf("uncovered %v, want a.go, still conditional", c.Uncovered)
 	}
 }
 
@@ -220,6 +238,10 @@ func TestDeterminism(t *testing.T) {
 }
 
 func TestRetry(t *testing.T) {
+	ports, err := constraints.LoadPorts(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
 	files := map[string]string{
 		"a.go": "gccgo", "b.go": "linux && arm64", "c.go": "cgo", "d.go": "foo", "e.go": "bar && !foo", "f.go": "ignore",
 		"g_windows.go": "", "h.go": "gccgo || baz", "i.go": "windows && !bar", "j.go": "", "k.go": "windows && linux",
@@ -228,10 +250,11 @@ func TestRetry(t *testing.T) {
 		name  string
 		files []string // not loaded, nil for all
 		gccgo bool
+		fails string   // where the package is known to fail
 		want  []string // vector and files of each sample
 	}{
-		{"none", []string{}, false, nil},
-		{"all", nil, false, []string{
+		{"none", []string{}, false, "", nil},
+		{"all", nil, false, "", []string{
 			"linux/arm64 cgo=false gc []: b.go j.go",
 			"linux/amd64 cgo=true gc []: c.go j.go",
 			"linux/amd64 cgo=false gc [foo]: d.go j.go",
@@ -239,12 +262,20 @@ func TestRetry(t *testing.T) {
 			"windows/amd64 cgo=false gc []: g_windows.go i.go j.go",
 			"linux/amd64 cgo=false gc [baz]: h.go j.go",
 		}},
-		{"needs gccgo or ignore", []string{"a.go", "f.go", "k.go"}, false, nil},
-		{"with gccgo", []string{"a.go", "b.go", "f.go"}, true, []string{
+		{"needs gccgo or ignore", []string{"a.go", "f.go", "k.go"}, false, "", nil},
+		{"with gccgo", []string{"a.go", "b.go", "f.go"}, true, "", []string{
 			"linux/amd64 cgo=false gccgo []: a.go",
 			"linux/arm64 cgo=false gc []: b.go",
 		}},
-		{"unconditional", []string{"j.go"}, false, []string{"linux/amd64 cgo=false gc []: j.go"}},
+		{"unconditional", []string{"j.go"}, false, "", []string{"linux/amd64 cgo=false gc []: j.go"}},
+		// The preferences give way if the plainest configuration is known to fail.
+		{"fails without tags", []string{"j.go"}, false, "!foo && !bar && !baz", []string{"linux/amd64 cgo=false gc [foo]: j.go"}},
+		{"fails without cgo", []string{"j.go"}, false, "!cgo", []string{"linux/amd64 cgo=true gc []: j.go"}},
+		{"fails on the platform", []string{"g_windows.go", "j.go"}, false, "linux && amd64 || windows && amd64", []string{
+			"windows/arm64 cgo=false gc []: g_windows.go j.go",
+		}},
+		{"fails wherever it is built", []string{"b.go", "d.go"}, false, "linux && arm64", []string{"linux/amd64 cgo=false gc [foo]: d.go"}},
+		{"fails everywhere", nil, false, "linux || !linux", nil},
 	} {
 		_, table := load(t, files)
 		var open []constraints.Presence
@@ -253,7 +284,17 @@ func TestRetry(t *testing.T) {
 				open = append(open, f)
 			}
 		}
-		samples, err := Retry(table, open, nil, tt.gccgo)
+		failed := map[string]logic.BDD{}
+		if tt.fails != "" {
+			expr, err := constraint.Parse("//go:build " + tt.fails)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if failed["example.com/p"], err = table.Logic.Expr(expr); err != nil {
+				t.Fatal(err)
+			}
+		}
+		samples, err := Retry(table, open, failed, tt.gccgo)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -265,9 +306,24 @@ func TestRetry(t *testing.T) {
 		if !slices.Equal(got, tt.want) {
 			t.Errorf("%s:\n got %s\nwant %s", tt.name, strings.Join(got, "\n     "), strings.Join(tt.want, "\n     "))
 		}
-		// The same samples are not worth another attempt.
-		if again, err := Retry(table, open, samples, tt.gccgo); err != nil || len(again) > 0 {
-			t.Errorf("%s: %d samples again, error %v", tt.name, len(again), err)
+
+		// Every sample is valid, checked with the SAT solver instead of the BDD.
+		for _, s := range samples {
+			solver := logic.NewSolver(table.Registry)
+			config := []logic.Lit{constraints.Toolchain(solver, table.Registry, ports)}
+			for _, name := range table.Registry.Names() {
+				v := solver.Var(name)
+				if !slices.Contains(s.Config, name) {
+					v = solver.Not(v)
+				}
+				config = append(config, v)
+			}
+			if !solver.Satisfiable(config...) {
+				t.Errorf("%s: %s is not valid", tt.name, s.Vector)
+			}
+		}
+		if again, err := Retry(table, open, failed, tt.gccgo); err != nil || !reflect.DeepEqual(again, samples) {
+			t.Errorf("%s: other samples the second time: %v, error %v", tt.name, again, err)
 		}
 	}
 }
