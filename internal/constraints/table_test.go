@@ -2,6 +2,7 @@ package constraints
 
 import (
 	"go/build/constraint"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -60,8 +61,8 @@ func checkPC(t *testing.T, name string, files []File, want string) {
 	if !table.Logic.Equivalent(got.PC, formula(t, table.Logic, want)) {
 		t.Errorf("%s: the PC of constraint %v is not %q", name, got.Constraint(), want)
 	}
-	if got.Unconditional != (want == "") {
-		t.Errorf("%s: Unconditional = %v, PC is %q", name, got.Unconditional, want)
+	if (got.Status == Unconditional) != (want == "") {
+		t.Errorf("%s: Status = %d, PC is %q", name, got.Status, want)
 	}
 }
 
@@ -158,7 +159,7 @@ func TestTable(t *testing.T) {
 	files := extract(t, model.Module{Path: "example.com/a", Dir: dir})
 	table := newTable(t, files)
 	for i, f := range table.Files {
-		if f.File != files[i] {
+		if !reflect.DeepEqual(f.File, files[i]) {
 			t.Errorf("file %d is %s, want %s", i, f.Path, files[i].Path)
 		}
 	}
@@ -175,7 +176,7 @@ func TestTable(t *testing.T) {
 	}
 
 	again := newTable(t, files)
-	if !slices.Equal(again.Files, table.Files) || !slices.Equal(again.Registry.Names(), table.Registry.Names()) {
+	if !reflect.DeepEqual(again.Files, table.Files) || !slices.Equal(again.Registry.Names(), table.Registry.Names()) {
 		t.Error("a second table is different")
 	}
 

@@ -43,6 +43,9 @@ type VulnSymbol struct {
 	Symbol  string // "Func" or "Type.Method"
 	// Platforms on which the symbol is vulnerable according to vulndb, empty for all.
 	GOOS, GOARCH []string
+
+	Class  Class  // of this symbol alone, ClassUnknown until it is decided
+	Reason string // why it has the class, for humans
 }
 
 // One vulnerable package from the vulndb
@@ -65,7 +68,9 @@ type Class int
 
 const (
 	ClassUnknown Class = iota // zero value, so a forgotten class is visible
+	// The vulnerable code is never compiled into any valid build
 	NeverPresent
+	// The code is compiled but no call path from main or init reaches it
 	Unreachable
 	ReachableAll
 	ConfigDependent

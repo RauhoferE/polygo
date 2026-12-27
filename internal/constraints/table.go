@@ -9,14 +9,21 @@ import (
 	"github.com/RauhoferE/polygo/internal/logic"
 )
 
+// Status says in which of the valid configurations a file is built.
+type Status int
+
+const (
+	Conditional   Status = iota // in some
+	Unconditional               // in all
+	Dead                        // in none
+)
+
 // Presence is a file with its presence condition: the formula that holds in exactly
 // the configurations in which the file is built.
 type Presence struct {
 	File
-	PC logic.BDD
-	// Unconditional means that PC is true by itself. A file without it can still be
-	// in every valid configuration, e.g. with the constraint go1.1, see [Toolchain].
-	Unconditional bool
+	PC     logic.BDD
+	Status Status
 }
 
 // Table is the output of the component: the presence conditions of all files, and
@@ -25,6 +32,7 @@ type Table struct {
 	Registry *logic.Registry
 	Logic    *logic.Manager // PCs can only be combined with BDDs of this manager
 	Files    []Presence     // in the order of Extract
+	Valid    logic.BDD      // Φ, the valid configurations; set it with Restrict
 }
 
 // NewTable computes the presence conditions of files.
@@ -33,6 +41,8 @@ type Table struct {
 // supported port, for cgo, for every tag the toolchain can set, and for every other
 // tag in the files. The PCs do not relate them to each other: that only one GOOS is
 // set, for example, is not part of a PC but of [Toolchain].
+//
+// Until Restrict is called, all configurations count as valid.
 func NewTable(files []File) (*Table, error) {
 	exprs := make([]constraint.Expr, len(files))
 	for i, f := range files {
@@ -53,9 +63,49 @@ func NewTable(files []File) (*Table, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s/%s: %w", f.Module, f.Path, err)
 		}
-		t.Files[i] = Presence{File: f, PC: pc, Unconditional: pc == m.True()}
+		t.Files[i] = Presence{File: f, PC: pc}
 	}
+	// Set it to true since we don't know the toolchain yet
+	t.Restrict(m.True())
 	return t, nil
+}
+
+// Restrict sets Φ, the condition of the valid configurations, and the status of all
+// files under it. A file is dead if Φ ∧ PC is unsatisfiable, and unconditional if
+// Φ ∧ ¬PC is.
+func (t *Table) Restrict(valid logic.BDD) {
+	t.Valid = valid
+	known := map[logic.BDD]Status{} // many files have the same PC
+	for i := range t.Files {
+		f := &t.Files[i]
+		status, ok := known[f.PC]
+		if !ok {
+			switch {
+			case !t.possible(f.PC):
+				status = Dead
+			case !t.possible(t.Logic.Not(f.PC)):
+				status = Unconditional
+			}
+			known[f.PC] = status
+		}
+		f.Status = status
+	}
+}
+
+// possible reports whether f holds in any valid configuration.
+func (t *Table) possible(f logic.BDD) bool {
+	return t.Logic.Satisfiable(t.Logic.And(t.Valid, f))
+}
+
+// With returns the files with this status, in order.
+func (t *Table) With(status Status) []Presence {
+	var files []Presence
+	for _, f := range t.Files {
+		if f.Status == status {
+			files = append(files, f)
+		}
+	}
+	return files
 }
 
 // UserTags returns the tags in the files that are only set with -tags, sorted.

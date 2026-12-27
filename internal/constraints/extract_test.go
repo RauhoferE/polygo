@@ -142,10 +142,10 @@ func TestExtractWalk(t *testing.T) {
 			Replace: &model.Module{Path: "example.com/fork", Version: "v1.0.1", Dir: dir}},
 	)
 	want := []File{
-		{Module: "example.com/main", Package: "example.com/main", Path: "z.go"},
-		{Module: "example.com/orig", Package: "example.com/orig", Path: "root.go"},
-		{Module: "example.com/orig", Package: "example.com/orig/sub/pkg", Path: "sub/pkg/a_linux.go", GOOS: "linux"},
-		{Module: "example.com/orig", Package: "example.com/orig/sub/pkg", Path: "sub/pkg/b.go"},
+		{Module: "example.com/main", Package: "example.com/main", Path: "z.go", Name: "p"},
+		{Module: "example.com/orig", Package: "example.com/orig", Path: "root.go", Name: "p"},
+		{Module: "example.com/orig", Package: "example.com/orig/sub/pkg", Path: "sub/pkg/a_linux.go", Name: "p", GOOS: "linux"},
+		{Module: "example.com/orig", Package: "example.com/orig/sub/pkg", Path: "sub/pkg/b.go", Name: "p"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("\n got %+v\nwant %+v", got, want)

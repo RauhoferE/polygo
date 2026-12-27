@@ -18,6 +18,9 @@ type File struct {
 	Module  string // module path as used in import paths, i.e. before replacement
 	Package string // import path
 	Path    string // relative to the module root, with slashes
+	Name    string // package name in the package clause
+
+	Imports []string // import paths without "C", sorted
 
 	Line   constraint.Expr // //go:build line or // +build lines, nil if none
 	GOOS   string          // filename suffix, empty if none
@@ -104,6 +107,8 @@ func extractModule(m model.Module) (files []File, warnings []error, err error) {
 			Module:  m.Path,
 			Package: path.Join(m.Path, path.Dir(rel)),
 			Path:    rel,
+			Name:    h.name,
+			Imports: h.imports,
 			Line:    h.line,
 			Cgo:     h.cgo,
 		}

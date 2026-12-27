@@ -6,6 +6,8 @@ import (
 	"go/build/constraint"
 	"go/parser"
 	"go/token"
+	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -15,6 +17,8 @@ type header struct {
 	line          constraint.Expr // from //go:build or // +build lines, nil if none
 	cgo           bool            // imports "C"
 	documentation bool            // is in package documentation, which is never built
+	name          string          // package name
+	imports       []string        // import paths without "C", sorted
 }
 
 func parseHeader(src []byte) (header, error) {
@@ -28,12 +32,21 @@ func parseHeader(src []byte) (header, error) {
 	if err != nil {
 		return header{}, err
 	}
-	h.documentation = f.Name.Name == "documentation"
+	h.name = f.Name.Name
+	h.documentation = h.name == "documentation"
 	for _, imp := range f.Imports {
-		if imp.Path.Value == `"C"` || imp.Path.Value == "`C`" {
+		p, err := strconv.Unquote(imp.Path.Value)
+		if err != nil {
+			return header{}, err
+		}
+		if p == "C" {
 			h.cgo = true
+		} else {
+			h.imports = append(h.imports, p)
 		}
 	}
+	slices.Sort(h.imports)
+	h.imports = slices.Compact(h.imports)
 	return h, nil
 }
 

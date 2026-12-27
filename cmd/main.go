@@ -10,6 +10,7 @@ import (
 	"github.com/RauhoferE/polygo/internal/constraints"
 	"github.com/RauhoferE/polygo/internal/input"
 	"github.com/RauhoferE/polygo/internal/model"
+	"github.com/RauhoferE/polygo/internal/reach"
 	"github.com/RauhoferE/polygo/internal/vulndb"
 )
 
@@ -20,6 +21,7 @@ func main() {
 	fs := flag.NewFlagSet("analyze", flag.ExitOnError)
 	trivy := fs.String("trivy", "", "path to a Trivy JSON report")
 	vulndbURL := fs.String("vulndb", vulndb.DefaultURL, "vulndb URL or file:///path/to/snapshot")
+	verbose := fs.Bool("v", false, "list dead files and symbols that are never present or not declared")
 	fs.Parse(os.Args[2:])
 	if fs.NArg() != 1 {
 		usage()
@@ -51,20 +53,31 @@ func main() {
 	if err != nil {
 		fatal(err)
 	}
-	unconditional := 0
-	for _, f := range table.Files {
-		if f.Unconditional {
-			unconditional++
-		}
-	}
-	fmt.Printf("go files: %d, unconditional: %d, conditional: %d\n", len(files), unconditional, len(files)-unconditional)
 	fmt.Println("user tags:", len(table.UserTags()))
 	ports, err := constraints.LoadPorts(ctx)
 	if err != nil {
 		fatal(err)
 	}
-	phi := constraints.Toolchain(table.Logic, table.Registry, ports)
-	fmt.Printf("toolchain rules: %d platforms, %d BDD nodes\n", len(ports), table.Logic.Size(phi))
+	table.Restrict(constraints.Toolchain(table.Logic, table.Registry, ports))
+	fmt.Printf("toolchain rules: %d platforms, %d BDD nodes\n", len(ports), table.Logic.Size(table.Valid))
+	dead := table.With(constraints.Dead)
+	fmt.Printf("go files: %d, unconditional: %d, conditional: %d, dead: %d\n", len(files),
+		len(table.With(constraints.Unconditional)), len(table.With(constraints.Conditional)), len(dead))
+	if *verbose {
+		for _, f := range dead {
+			fmt.Printf("  dead: %s/%s: %s\n", f.Module, f.Path, f.Constraint())
+		}
+	}
+	closure := constraints.NewImportGraph(table).Closure(mods[0].Path) // the main module is first
+	fmt.Printf("main packages: %d, packages in the import closure: %d\n", len(closure.Roots), len(closure.Packages()))
+	if closure.Library {
+		fmt.Fprintln(os.Stderr, "warning: the module has no main package, starting from all its packages")
+	}
+	if *verbose {
+		for _, p := range closure.Missing {
+			fmt.Println("  imported, but not found:", p)
+		}
+	}
 	for _, w := range warnings {
 		fmt.Fprintln(os.Stderr, "warning: ignored", w)
 	}
@@ -88,11 +101,31 @@ func main() {
 		if err := vulndb.AddSymbols(ctx, db, results); err != nil {
 			fatal(err)
 		}
+		for _, w := range reach.MarkNeverPresent(table, closure, mods, results) {
+			fmt.Fprintln(os.Stderr, "warning:", w)
+		}
 		count := map[model.Class]int{}
+		symbols, absent, undeclared := 0, 0, 0
 		for _, r := range results {
 			count[r.Class]++
+			for _, s := range r.Symbols {
+				symbols++
+				switch {
+				case s.Class == model.NeverPresent:
+					absent++
+				case s.Reason == reach.NotDeclared:
+					undeclared++
+				default:
+					continue
+				}
+				if *verbose {
+					fmt.Printf("  %s %s.%s: %s\n", s.GoID, s.Package, s.Symbol, s.Reason)
+				}
+			}
 		}
+		fmt.Printf("vulnerable symbols: %d, never present: %d, not declared in this version: %d\n", symbols, absent, undeclared)
 		fmt.Println("issues to analyse:", count[model.ClassUnknown])
+		fmt.Println("never present:", count[model.NeverPresent])
 		fmt.Println("no data:", count[model.NoData])
 		fmt.Println("no Go vulnerability:", count[model.NoGoVuln])
 		fmt.Println("not affected (version):", count[model.NotAffected])
