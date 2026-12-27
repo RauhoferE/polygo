@@ -1,5 +1,10 @@
 package model
 
+import (
+	"slices"
+	"strings"
+)
+
 // One entry of the resolved dependency graph.
 //
 // As in `go list -m`, Path and Version are the ones being required, which is
@@ -58,8 +63,40 @@ type VulnPackage struct {
 type BuildVector struct {
 	GOOS, GOARCH string
 	CGO          bool
-	Tags         []string
-	Env          map[string]string
+	Compiler     string            // gc or gccgo
+	Tags         []string          // for -tags: only those the toolchain does not set itself
+	Env          map[string]string // other variables, e.g. GOAMD64 and GOEXPERIMENT
+}
+
+// Environ returns the environment variables of the configuration, sorted.
+func (v BuildVector) Environ() []string {
+	cgo := "0"
+	if v.CGO {
+		cgo = "1"
+	}
+	env := []string{"GOOS=" + v.GOOS, "GOARCH=" + v.GOARCH, "CGO_ENABLED=" + cgo}
+	for name, value := range v.Env {
+		env = append(env, name+"="+value)
+	}
+	slices.Sort(env)
+	return env
+}
+
+// Flags returns the build flags of the configuration.
+func (v BuildVector) Flags() []string {
+	var flags []string
+	if v.Compiler == "gccgo" {
+		flags = append(flags, "-compiler=gccgo")
+	}
+	if len(v.Tags) > 0 {
+		flags = append(flags, "-tags="+strings.Join(v.Tags, ","))
+	}
+	return flags
+}
+
+// String returns the configuration as it is written around a go command.
+func (v BuildVector) String() string {
+	return strings.Join(slices.Concat(v.Environ(), v.Flags()), " ")
 }
 
 // Class is the outcome for a finding: one of the six result classes, or

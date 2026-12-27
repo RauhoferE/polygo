@@ -153,6 +153,15 @@ func TestClosure(t *testing.T) {
 		t.Errorf("roots %v, library %v, missing %v, want roots %v", c.Roots, c.Library, c.Missing, want)
 	}
 
+	// always/gen.go is a main package next to a library, and dep/both is unconditional.
+	var conditional []string
+	for _, f := range c.Files(table, Conditional) {
+		conditional = append(conditional, f.Path)
+	}
+	if want := []string{"lib/lib_unix.go", "main_windows.go", "windows/u.go"}; !slices.Equal(conditional, want) {
+		t.Errorf("conditional files %v, want %v", conditional, want)
+	}
+
 	// The guard of an import is the PC of the file.
 	guard := graph.Imports[Package{Path: "example.com/app", Main: true}]["example.com/dep/windows"]
 	if guard != table.Logic.Var("windows") {

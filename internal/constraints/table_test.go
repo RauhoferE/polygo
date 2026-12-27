@@ -116,8 +116,11 @@ func TestTagVariables(t *testing.T) {
 		{"arm64.v8.1", "arm64.v8.1", MicroarchTag},
 		{"386.sse2", "386.sse2", MicroarchTag},
 		{"foo.v1", "foo.v1", UserTag},
+		{"goexperiment.jsonv2", "goexperiment.jsonv2", ExperimentTag},
+		{"goexperiment.regabiargs", "goexperiment.regabiargs", ExperimentTag},
+		{"goexperiment.unified", "goexperiment.unified", UserTag}, // no longer exists
 		{"netgo", "netgo", UserTag},
-		{"boringcrypto", "goexperiment.boringcrypto", UserTag},
+		{"boringcrypto", "goexperiment.boringcrypto", ExperimentTag},
 		// Always true, but not without a constraint.
 		{"foo || !foo", "", UserTag},
 		{"windows || !(windows && foo)", "", GOOSTag},

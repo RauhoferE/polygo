@@ -11,6 +11,7 @@ import (
 	"github.com/RauhoferE/polygo/internal/input"
 	"github.com/RauhoferE/polygo/internal/model"
 	"github.com/RauhoferE/polygo/internal/reach"
+	"github.com/RauhoferE/polygo/internal/sampling"
 	"github.com/RauhoferE/polygo/internal/vulndb"
 )
 
@@ -21,7 +22,7 @@ func main() {
 	fs := flag.NewFlagSet("analyze", flag.ExitOnError)
 	trivy := fs.String("trivy", "", "path to a Trivy JSON report")
 	vulndbURL := fs.String("vulndb", vulndb.DefaultURL, "vulndb URL or file:///path/to/snapshot")
-	verbose := fs.Bool("v", false, "list dead files and symbols that are never present or not declared")
+	verbose := fs.Bool("v", false, "list samples, dead files and symbols that are never present or not declared")
 	fs.Parse(os.Args[2:])
 	if fs.NArg() != 1 {
 		usage()
@@ -76,6 +77,18 @@ func main() {
 	if *verbose {
 		for _, p := range closure.Missing {
 			fmt.Println("  imported, but not found:", p)
+		}
+	}
+	conditional := closure.Files(table, constraints.Conditional)
+	coverage, err := sampling.Cover(table, conditional)
+	if err != nil {
+		fatal(err)
+	}
+	fmt.Printf("samples: %d, conditional files in the closure: %d, covered: %d, uncovered: %d\n",
+		len(coverage.Samples), len(conditional), coverage.Covered, len(coverage.Uncovered))
+	if *verbose {
+		for i, s := range coverage.Samples {
+			fmt.Printf("  sample %d: %d files: %s\n", i+1, len(s.Files), s.Vector)
 		}
 	}
 	for _, w := range warnings {

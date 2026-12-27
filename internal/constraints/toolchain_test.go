@@ -2,7 +2,11 @@ package constraints
 
 import (
 	"go/build/constraint"
+	"maps"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -93,6 +97,11 @@ func TestToolchain(t *testing.T) {
 		{"ppc64le.power10 && !ppc64le.power9", never},
 		{"riscv64.rva22u64 && !riscv64.rva20u64", never},
 		{"wasm && !wasm.satconv", never},
+
+		// Experiments
+		{"goexperiment.jsonv2", some},
+		{"amd64 && !goexperiment.regabiargs", never},
+		{"386 && goexperiment.regabiwrappers", never},
 
 		// User tags are free
 		{"foo", some},
@@ -291,5 +300,40 @@ func TestToolchainKinds(t *testing.T) {
 	}
 	if got := newTable(t, nil).UserTags(); len(got) != 0 {
 		t.Errorf("user tags without files: %v", got)
+	}
+}
+
+// TestExperiments compares the names with the fields in the toolchain, and the GOARCH
+// values with regabi with the tags of the go command.
+func TestExperiments(t *testing.T) {
+	src, err := os.ReadFile(filepath.Join(goSrc(t), "internal", "goexperiment", "flags.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, fields, ok := strings.Cut(string(src), "type Flags struct {")
+	if !ok {
+		t.Fatal("no Flags in flags.go")
+	}
+	fields, _, _ = strings.Cut(fields, "\n}")
+	want := map[string]bool{}
+	for _, m := range regexp.MustCompile(`(?m)^\t(\w+)\s+bool$`).FindAllStringSubmatch(fields, -1) {
+		want[strings.ToLower(m[1])] = true
+	}
+	delete(want, "regabiwrappers")
+	delete(want, "regabiargs")
+	if !maps.Equal(experiments, want) {
+		t.Errorf("experiments:\n%v\nthe toolchain has:\n%v", experiments, want)
+	}
+
+	ports := loadPorts(t)
+	for goarch := range knownArch {
+		i := slices.IndexFunc(ports, func(p Port) bool { return p.GOARCH == goarch })
+		if i < 0 {
+			continue
+		}
+		tags := goCmd(t, config{ports[i].GOOS, goarch, "0"}, "", "list", "-f", `{{join context.ToolTags " "}}`, "unsafe")
+		if got, want := slices.Contains(regabi, goarch), strings.Contains(tags, "goexperiment.regabiargs"); got != want {
+			t.Errorf("%s: regabi %v, the go command says %v", goarch, got, want)
+		}
 	}
 }
