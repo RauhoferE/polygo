@@ -3,6 +3,7 @@ package sampling
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -214,6 +215,59 @@ func TestDeterminism(t *testing.T) {
 			first = c
 		} else if !reflect.DeepEqual(c, first) {
 			t.Fatalf("run %d has other samples:\n%v\n%v", i+1, c.Samples, first.Samples)
+		}
+	}
+}
+
+func TestRetry(t *testing.T) {
+	files := map[string]string{
+		"a.go": "gccgo", "b.go": "linux && arm64", "c.go": "cgo", "d.go": "foo", "e.go": "bar && !foo", "f.go": "ignore",
+		"g_windows.go": "", "h.go": "gccgo || baz", "i.go": "windows && !bar", "j.go": "", "k.go": "windows && linux",
+	}
+	for _, tt := range []struct {
+		name  string
+		files []string // not loaded, nil for all
+		gccgo bool
+		want  []string // vector and files of each sample
+	}{
+		{"none", []string{}, false, nil},
+		{"all", nil, false, []string{
+			"linux/arm64 cgo=false gc []: b.go j.go",
+			"linux/amd64 cgo=true gc []: c.go j.go",
+			"linux/amd64 cgo=false gc [foo]: d.go j.go",
+			"linux/amd64 cgo=false gc [bar]: e.go j.go",
+			"windows/amd64 cgo=false gc []: g_windows.go i.go j.go",
+			"linux/amd64 cgo=false gc [baz]: h.go j.go",
+		}},
+		{"needs gccgo or ignore", []string{"a.go", "f.go", "k.go"}, false, nil},
+		{"with gccgo", []string{"a.go", "b.go", "f.go"}, true, []string{
+			"linux/amd64 cgo=false gccgo []: a.go",
+			"linux/arm64 cgo=false gc []: b.go",
+		}},
+		{"unconditional", []string{"j.go"}, false, []string{"linux/amd64 cgo=false gc []: j.go"}},
+	} {
+		_, table := load(t, files)
+		var open []constraints.Presence
+		for _, f := range table.Files {
+			if tt.files == nil || slices.Contains(tt.files, f.Path) {
+				open = append(open, f)
+			}
+		}
+		samples, err := Retry(table, open, nil, tt.gccgo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, s := range samples {
+			v := s.Vector
+			got = append(got, fmt.Sprintf("%s/%s cgo=%t %s %v: %s", v.GOOS, v.GOARCH, v.CGO, v.Compiler, v.Tags, strings.Join(names(s.Files), " ")))
+		}
+		if !slices.Equal(got, tt.want) {
+			t.Errorf("%s:\n got %s\nwant %s", tt.name, strings.Join(got, "\n     "), strings.Join(tt.want, "\n     "))
+		}
+		// The same samples are not worth another attempt.
+		if again, err := Retry(table, open, samples, tt.gccgo); err != nil || len(again) > 0 {
+			t.Errorf("%s: %d samples again, error %v", tt.name, len(again), err)
 		}
 	}
 }

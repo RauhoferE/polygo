@@ -7,6 +7,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/RauhoferE/polygo/internal/callgraph"
 	"github.com/RauhoferE/polygo/internal/constraints"
 	"github.com/RauhoferE/polygo/internal/input"
 	"github.com/RauhoferE/polygo/internal/model"
@@ -22,7 +23,7 @@ func main() {
 	fs := flag.NewFlagSet("analyze", flag.ExitOnError)
 	trivy := fs.String("trivy", "", "path to a Trivy JSON report")
 	vulndbURL := fs.String("vulndb", vulndb.DefaultURL, "vulndb URL or file:///path/to/snapshot")
-	verbose := fs.Bool("v", false, "list samples, dead files and symbols that are never present or not declared")
+	verbose := fs.Bool("v", false, "list samples, dead files, files that were not analysed and symbols that are never present or not declared")
 	fs.Parse(os.Args[2:])
 	if fs.NArg() != 1 {
 		usage()
@@ -91,6 +92,58 @@ func main() {
 			fmt.Printf("  sample %d: %d files: %s\n", i+1, len(s.Files), s.Vector)
 		}
 	}
+	analysable := append(closure.Files(table, constraints.Unconditional), conditional...)
+	tracker := callgraph.NewTracker(table, mods, analysable)
+	samples := coverage.Samples // of both passes, with the numbers the tracker uses
+	load := func(from int) {
+		for i, s := range samples[from:] {
+			n := from + i + 1
+			fmt.Fprintf(os.Stderr, "loading sample %d of %d\n", n, len(samples))
+			loaded, err := callgraph.Load(ctx, mods[0].Dir, s.Vector, tracker.Packages(s.Config))
+			tracker.Add(s.Config, loaded, err)
+			switch {
+			case !*verbose:
+			case err != nil:
+				fmt.Printf("  sample %d: not loaded: %v\n", n, err)
+			default:
+				fmt.Printf("  sample %d: loaded packages: %d, failed: %d\n", n, len(loaded.Packages), len(loaded.Failed))
+			}
+		}
+	}
+	load(0)
+	if open := tracker.Open(); len(open) > 0 {
+		retry, err := sampling.Retry(table, open, samples, callgraph.HasGccgo())
+		if err != nil {
+			fatal(err)
+		}
+		done := len(samples)
+		samples = append(samples, retry...)
+		if *verbose {
+			for i, s := range retry {
+				fmt.Printf("  sample %d: %d files: %s\n", done+i+1, len(s.Files), s.Vector)
+			}
+		}
+		load(done)
+		fmt.Printf("second pass: %d files not loaded, %d more samples, %d files recovered\n",
+			len(open), len(retry), len(open)-len(tracker.Open()))
+	}
+	notAnalysed := tracker.NotAnalysed()
+	reasons := map[model.FailureKind]int{} // a file can have several
+	for _, f := range notAnalysed {
+		kinds := map[model.FailureKind]bool{}
+		for _, r := range f.Reasons {
+			kinds[r.Kind] = true
+			if *verbose {
+				fmt.Printf("  not analysed: %s/%s: %s: %s\n", f.Module, f.Path, r.Kind, r.Message)
+			}
+		}
+		for kind := range kinds {
+			reasons[kind]++
+		}
+	}
+	fmt.Printf("files in the closure: %d, not analysed: %d (cgo: %d, go generate: %d, compiler: %d, other: %d)\n",
+		len(analysable), len(notAnalysed), reasons[model.FailureCgo], reasons[model.FailureGenerate],
+		reasons[model.FailureCompiler], reasons[model.FailureOther])
 	for _, w := range warnings {
 		fmt.Fprintln(os.Stderr, "warning: ignored", w)
 	}

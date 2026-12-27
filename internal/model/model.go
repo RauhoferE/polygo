@@ -135,3 +135,34 @@ type Result struct {
 	Condition              string // R(v) in build-constraint syntax, e.g. "linux && cgo"
 	Witness                *BuildVector
 }
+
+// FailureKind says why a package could not be loaded.
+type FailureKind string
+
+const (
+	// Environmental: the configuration is valid, but cannot be analysed here.
+	FailureCgo      FailureKind = "cgo"         // running cgo failed, e.g. without a C compiler for the platform
+	FailureGenerate FailureKind = "go generate" // generated code or files are missing
+	FailureCompiler FailureKind = "compiler"    // gccgo is needed, but not installed
+
+	FailureOther FailureKind = "other"
+)
+
+// Environmental reports whether the build environment is the cause, and not the
+// configuration or the code.
+func (k FailureKind) Environmental() bool { return k != FailureOther }
+
+// One package that could not be analysed in a sample
+type LoadFailure struct {
+	Package string // import path
+	Kind    FailureKind
+	Message string // of the first error that shows the cause
+	// Cause is the package whose failure is the reason, if it is not the package itself.
+	Cause string
+}
+
+// One file that was in no sample successfully
+type NotAnalysed struct {
+	Module, Path string
+	Reasons      []LoadFailure // without duplicates, in the order of the samples
+}
